@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=AcidZero
+GenericName=Acid Bass Synthesizer
+Comment=Acid bass synth with 16-step sequencer
+Exec=/usr/share/APPLaunch/bin/acidzero
+Icon=share/images/acidzero.png
+Terminal=false
+Categories=AudioVideo;Audio;Music;

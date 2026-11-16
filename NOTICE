@@ -1,0 +1,25 @@
+AcidZero - third-party notices
+==============================
+
+AcidZero's own code is MIT, Copyright (c) 2026 Leo Kuroshita (@kurogedelic) (see LICENSE).
+The parts below belong to their authors and keep their own licenses.
+
+1. Open303 (sound engine)
+-------------------------
+Copyright (c) 2009 Robin Schmidt (www.rs-met.com). MIT License (installed as /usr/share/doc/acidzero/LICENSE-Open303).
+Source: https://sourceforge.net/projects/open303/ (Subversion revision r5).
+It is not part of this repository: scripts/fetch_open303.sh downloads it, unmodified, into third_party/open303/. The old sources need a few standard
+headers that newer compilers no longer include implicitly; the build adds them on the compiler command line (see tools/Dockerfile.arm64).
+
+2. fft4g.c (part of Open303)
+----------------------------
+Copyright Takuya OOURA, 1996-2001. Free to use, copy, modify and distribute for any purpose, including commercial use, without fee.
+http://www.kurims.kyoto-u.ac.jp/~ooura/fft.html
+
+3. font8x8
+----------
+Public domain (Daniel Hepper). third_party/font8x8/font8x8_basic.h, unmodified, header kept.
+
+4. Libraries linked dynamically
+-------------------------------
+SDL2 (zlib license) and ALSA (LGPL). The .deb depends on them and does not contain them.

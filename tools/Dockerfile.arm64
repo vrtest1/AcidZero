@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Leo Kuroshita (@kurogedelic)
+FROM debian:bookworm-slim
+RUN apt-get update -qq && apt-get install -y -qq g++ libsdl2-dev libasound2-dev >/dev/null 2>&1
+WORKDIR /w
+COPY src src
+COPY third_party third_party
+COPY packaging packaging
+COPY LICENSE NOTICE ./
+RUN mkdir -p /out && D=third_party/open303/Source/DSPCode && \
+    g++ -O2 -std=c++17 -w -include climits -include cstring -include cstdlib -include cmath -I$D $(sdl2-config --cflags) src/main_fb.cpp $D/rosic_*.cpp $(sdl2-config --libs) -lasound -lpthread -o /out/acidzero_arm64
+RUN set -e; P=/pkg; V=0.2.0; \
+    mkdir -p $P/DEBIAN $P/usr/share/APPLaunch/bin $P/usr/share/APPLaunch/applications $P/usr/share/APPLaunch/share/images $P/usr/share/doc/acidzero; \
+    cp /out/acidzero_arm64 $P/usr/share/APPLaunch/bin/acidzero; chmod 755 $P/usr/share/APPLaunch/bin/acidzero; \
+    cp packaging/acidzero.desktop $P/usr/share/APPLaunch/applications/; \
+    cp packaging/acidzero.png $P/usr/share/APPLaunch/share/images/; \
+    cp packaging/README.txt $P/usr/share/doc/acidzero/README; \
+    cp LICENSE $P/usr/share/doc/acidzero/LICENSE; cp NOTICE $P/usr/share/doc/acidzero/NOTICE; cp third_party/open303/License.txt $P/usr/share/doc/acidzero/LICENSE-Open303; \
+    printf 'Package: acidzero\nVersion: %s\nSection: sound\nPriority: optional\nArchitecture: arm64\nDepends: libc6, libstdc++6, libsdl2-2.0-0, libasound2\nMaintainer: Leo Kuroshita <7828838+kurogedelic@users.noreply.github.com>\nHomepage: https://github.com/kurogedelic/AcidZero\nDescription: AcidZero acid bass synth for Cardputer Zero\n A 16-step acid bass synthesizer with MIDI input (notes, CC with learn, start/stop).\n MIT licensed; the sound engine is Open303 (MIT).\n' $V > $P/DEBIAN/control; \
+    dpkg-deb --root-owner-group --build $P /out/acidzero_$V\_arm64.deb

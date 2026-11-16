@@ -1,0 +1,43 @@
+{
+  "package_name": "acidzero",
+  "bin_name": "acidzero",
+  "app_name": "AcidZero",
+  "version": "0.2.0",
+  "description": "Acid bass synthesizer with a 16-step sequencer and MIDI input for the Cardputer Zero",
+  "store": {
+    "summary": "Acid bass synth with a 16-step sequencer and MIDI CC control",
+    "description": "AcidZero is an acid bass synthesizer for the Cardputer Zero. Enter notes on the keyboard, set slide, accent and rests per step, and shape the sound with cutoff, resonance, envelope mod, decay and accent. Press P for settings: MIDI input with channel selection, CC learn for every knob, MIDI notes and start/stop, and output volume.",
+    "categories": [
+      "Creative & Office",
+      "Media"
+    ],
+    "screenshots": [
+      "screenshots/1-main.png",
+      "screenshots/2-playing.png",
+      "screenshots/3-settings.png"
+    ],
+    "icon": "packaging/acidzero.png",
+    "license": "MIT",
+    "source_repo": "https://github.com/kurogedelic/AcidZero",
+    "author": {
+      "github": "kurogedelic",
+      "display_name": "Leo Kuroshita"
+    },
+    "share_code": "ACID",
+    "permissions": {
+      "camera": false,
+      "microphone": false,
+      "imu": false,
+      "network": false,
+      "additional_hardware": true,
+      "background_service": false,
+      "external_display": false
+    },
+    "locales": {
+      "ja": {
+        "title": "AcidZero",
+        "summary": "16ステップ・シーケンサー付きのアシッドベース・シンセ。MIDI CC対応"
+      }
+    }
+  }
+}
