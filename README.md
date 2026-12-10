@@ -1,4 +1,4 @@
-# AcidZero (fork with drums, lead and songs)
+# AcidZero (fork with drums, leads, chords and songs)
 
 **日本語の説明は [README.ja.md](README.ja.md) にあります。**
 
@@ -7,21 +7,23 @@ M5Stack Cardputer Zero (320x170 LCD, Linux arm64). Many thanks to Leo Kuroshita 
 
 | | |
 | --- | --- |
-| ![Bass](docs/fork-303.png) | ![Lead](docs/fork-lead.png) |
-| ![Drums](docs/fork-drums.png) | ![Patterns](docs/fork-patterns.png) |
-| ![Song](docs/fork-song.png) | ![Files](docs/fork-files.png) |
+| ![Bass](docs/fork-303.png) | ![Drums](docs/fork-drums.png) |
+| ![Lead 1](docs/fork-lead.png) | ![Lead 2, chords](docs/fork-lead2.png) |
+| ![Patterns](docs/fork-patterns.png) | ![Song](docs/fork-song.png) |
+| ![Files](docs/fork-files.png) | |
 
 ## What this fork adds
 
 - **Drums**: 8 synthesised 909-style sounds x 16 steps, with accents and four ready-made beats
-- **Lead**: a melody voice with 13 sounds (saw, pluck, strings, piano ...), held notes, vibrato and a tempo-synced echo
+- **Two leads**: each with its own choice of 13 sounds (saw, pluck, strings, piano ...), held notes, vibrato and a tempo-synced echo
+- **Chords**: lead 2 plays three-note chords from one key: major, minor, 7th, minor 7, sus 4, dim, power
 - **8 patterns (A-H)**, switched live: press one and it starts at the next bar
 - **Song mode**: a list of up to 32 patterns
 - **Files**: save and load songs by name; the current work is also saved by itself
 - **Headphone sound**: chosen automatically when headphones are plugged in (deeper kick, stereo)
 - **Keys**: notes laid out like a piano, tempo and octave without the sym layer, long holds on the knob keys, system volume on fn+S / fn+D
 
-All of it together uses about 11 % of one core on the device.
+All of it together uses about 16 % of one core on the device.
 
 ## Install
 
@@ -36,9 +38,9 @@ Built for and tried on a Cardputer Zero Lite with Debian 13 (trixie).
 
 ## Keys
 
-**Tab** goes round the three instruments: bass > drums > lead. **Space** plays and stops. Hold **Esc** to quit. **fn+S / fn+D**: volume. **fn+F / fn+X**: tempo.
+**Tab** goes round the instruments: bass > drums > lead 1 > lead 2. **Space** plays and stops. Hold **Esc** to quit. **fn+S / fn+D**: volume. **fn+F / fn+X**: tempo.
 
-### Bass and lead
+### Bass and leads
 
 | Keys | Does |
 | --- | --- |
@@ -51,7 +53,7 @@ Built for and tried on a Cardputer Zero Lite with Debian 13 (trixie).
 | `1`-`0` | the five knobs, two keys each |
 | `Q` | bass: saw / square; lead: next sound (`Backspace`: previous) |
 | `R` | patterns |
-| `I` | settings (MIDI, output) |
+| `I` | bass, lead 1: settings (MIDI, output); lead 2: kind of chord for this step and the next notes |
 
 ### Drums
 
@@ -62,7 +64,7 @@ Built for and tried on a Cardputer Zero Lite with Debian 13 (trixie).
 | `X` | next ready-made beat |
 | `9` / `0` | drum level |
 | `Backspace`, `Z` | clear this drum, undo |
-| `B` / `N` / `M` / `L` | mute this drum / bass / drums / lead |
+| `B` / `N` / `M` / `L` / `O` | mute this drum / bass / drums / lead 1 / lead 2 |
 | `P` | patterns |
 
 ### Patterns and songs
@@ -76,7 +78,7 @@ Built for and tried on a Cardputer Zero Lite with Debian 13 (trixie).
 | `Z` / `X`, `Backspace` | SONG: move, delete |
 | `J` / `K` | SONG: choose the pattern to edit |
 | `Enter` | edit |
-| `N` / `M` / `L` | mute bass / drums / lead |
+| `N` / `M` / `L` / `O` | mute bass / drums / lead 1 / lead 2 |
 | `S` | files |
 | `R` | back |
 

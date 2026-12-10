@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Local addition: the lead (melody) synth. One voice, thirteen sounds, vibrato, and an echo in time with the tempo.
+// Local addition: the lead (melody) synth. One voice (a chord uses three), thirteen sounds, vibrato, and an echo in time with the tempo.
 #pragma once
 #include <cmath>
 #include <vector>
@@ -10,7 +10,7 @@ static const char* const kLeadName[NLEAD] = {"SAW", "SOFT", "PLUCK", "ORGAN", "S
 
 class Lead {
 public:
-    explicit Lead(double sr) : sr_((float)sr), bl_((size_t)(sr * 1.6)), br_((size_t)(sr * 1.6)) {}
+    explicit Lead(double sr, bool withEcho = true) : sr_((float)sr), bl_(withEcho ? (size_t)(sr * 1.6) : 1), br_(bl_.size()) {}
     int wave = 0;
     float tone = 0.6f, length = 0.4f, vib = 0.3f, echo = 0.4f;      // 0..1
     int echoLen = 10000;                                            // samples
@@ -22,8 +22,9 @@ public:
         acc_ = accent ? 1.f : 0.72f; gate_ = true; rise_ = true; fenv_ = accent ? 1.25f : 0.9f; age_ = 0;
     }
     void off() { gate_ = false; }
-    void next(float& l, float& r) {
-        const float x = voice(); click_ *= 0.985f;
+    float dry() { const float x = voice(); click_ *= 0.985f; return x; }
+    void next(float& l, float& r) { addEcho(dry(), l, r); }
+    void addEcho(float x, float& l, float& r) {
         const size_t n = (size_t)echoLen < bl_.size() ? echoLen : bl_.size() - 1;
         if (w_ >= n) w_ = 0;
         const float dl = bl_[w_], dr = br_[w_];
@@ -34,7 +35,9 @@ public:
     }
 
 private:
-    float sr_, hz_ = 440, acc_ = 0.8f, env_ = 0, fenv_ = 0, age_ = 0, ic1_ = 0, ic2_ = 0, g_ = 0.1f, inc_ = 0.01f, lfo_ = 0;
+    float sr_;
+    std::vector<float> bl_, br_; size_t w_ = 0;
+    float hz_ = 440, acc_ = 0.8f, env_ = 0, fenv_ = 0, age_ = 0, ic1_ = 0, ic2_ = 0, g_ = 0.1f, inc_ = 0.01f, lfo_ = 0;
     float ph_[3] = {0, 0.31f, 0.67f}, lpL_ = 0, lpR_ = 0, kRel_ = 0, kDec_ = 0, kAtk_ = 0, kF_ = 0;
     bool gate_ = false, rise_ = false; int ctl_ = 0;
     float click_ = 0, last_ = 0, nlp_ = 0; unsigned seed_ = 0x2545F491;
@@ -67,7 +70,6 @@ private:
         thump_ *= 0.9965f; nlp_ += (noise() - nlp_) * 0.12f;
         return x + nlp_ * thump_;
     }
-    std::vector<float> bl_, br_; size_t w_ = 0;
 
     static float blep(float p, float d) { if (p < d) { p /= d; return p + p - p * p - 1; } if (p > 1 - d) { p = (p - 1) / d; return p * p + p + p + 1; } return 0; }
     float step(int i, float mul) { float& p = ph_[i]; p += inc_ * mul; if (p >= 1) p -= 1; return p; }
