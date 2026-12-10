@@ -20,6 +20,7 @@ M5Stack Cardputer Zero (320x170 LCD, Linux arm64). Many thanks to Leo Kuroshita 
 - **Chords**: lead 2 plays three-note chords from one key: major, minor, 7th, minor 7, sus 4, dim, power
 - **8 patterns (A-H)**, switched live: press one and it starts at the next bar
 - **Mixer**: levels for bass, drums and both leads
+- **Swing**: 50 to 75 %, saved with each song
 - **Song mode**: a list of up to 32 patterns
 - **Files**: save and load songs by name; the current work is also saved by itself
 - **Headphone sound**: chosen automatically when headphones are plugged in (deeper kick, stereo)
@@ -82,7 +83,7 @@ Built for and tried on a Cardputer Zero Lite with Debian 13 (trixie).
 | `Enter` | edit |
 | `N` / `M` / `L` / `O` | mute bass / drums / lead 1 / lead 2 |
 | `U` / `I` | the key of the song, for the harmony |
-| `W` | mixer: `1`-`8` set the levels of bass, drums, lead 1, lead 2; `W` again: back to the bass knobs |
+| `W` | mixer: `1`-`8` set the levels of bass, drums, lead 1, lead 2, `9` / `0` the swing; `W` again: back to the bass knobs |
 | `S` | files |
 | `R` | back |
 

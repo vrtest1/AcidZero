@@ -114,7 +114,7 @@ public:
         if (hk >= 0) {
             holdIdle = 0;
             if (!repeat || holdKnob != hk || holdDir != hd) {
-                holdKnob = hk; holdDir = hd; holdT = 0; holdTrk = patView ? (mixView ? MIX : -1) : leadView ? leadNo : -1; drumF = drumLevel / 100.f; holdTick = 0; bpmF = bpm;
+                holdKnob = hk; holdDir = hd; holdT = 0; holdTrk = patView ? (mixView ? MIX : -1) : leadView ? leadNo : -1; drumF = drumLevel / 100.f; swingF = (swing - 50) / 25.f; holdTick = 0; bpmF = bpm;
                 if (hk < 5) turn(hk, hd * 0.02f);
                 else bpm = clampi(bpm + (int)hd, 60, 200), bpmF = bpm;
             }
@@ -168,6 +168,7 @@ public:
     // ---- state (read by renderer / tests) ----
     float knob[5] = {0.40f, 0.60f, 0.60f, 0.30f, 0.50f};  // cutoff, reso, envmod, decay, accent
     float bassLevel = 0.8f; bool mixView = false;        // mixView: the number keys on the pattern screen set the levels
+    int swing = 50;                                      // 50 = straight, 66 = triplets, 75 = the most
     int bpm = 130, octave = 0, cursor = 0, stepIdx = 0;
     bool playing = false, square = false, advance = false;
     // Pattern bank: pat = the pattern on the step screen, play = the one sounding (they differ only in song mode).
@@ -219,7 +220,7 @@ public:
     }
     void clearProject() {          // everything empty, knobs as they are
         if (playing) togglePlay();
-        queue = -1; select(0); undoPat = patUndo = -1; songLen = songCur = 0; songPos = -1; songMode = false; projName.clear(); cursor = 0; key_ = 0;
+        queue = -1; select(0); undoPat = patUndo = -1; songLen = songCur = 0; songPos = -1; songMode = false; projName.clear(); cursor = 0; key_ = 0; swing = 50;
         for (int p = 0; p < NPAT; p++) for (int i = 0; i < NSTEP; i++) { bank[p][i] = Step(); bank[p][i].rest = true; for (Track& t : trk) t.step[p][i] = noStep(); }
         memset(drums, 0, sizeof drums); bassMute = drumMute = false; for (Track& t : trk) t.mute = false; for (bool& m : rowMute) m = false;
     }
@@ -250,7 +251,7 @@ public:
             s += '\n';
         }
         snprintf(b, sizeof b, "chord %d\nharm %d\nkey %d\n", trk[1].chord, trk[0].chord, key_); s += b;
-        snprintf(b, sizeof b, "drumlevel %d\nbasslevel %d\n", drumLevel, (int)std::lround(bassLevel * 100)); s += b;
+        snprintf(b, sizeof b, "drumlevel %d\nbasslevel %d\nswing %d\n", drumLevel, (int)std::lround(bassLevel * 100), swing); s += b;
         return s;
     }
     void loadLine(const char* l) {
@@ -266,6 +267,7 @@ public:
         else if (sscanf(l, "misc %d %d %d %d", v, v + 1, v + 2, v + 3) == 4) { bpm = clampi(v[0], 60, 200); bpmF = bpm; square = v[1] != 0; songMode = v[3] != 0; select(clampi(v[2], 0, NPAT - 1)); applyParams(); }
         else if (!strncmp(l, "song", 4)) { songLen = 0; for (l += 4; *l; l++) if (*l >= 'A' && *l < 'A' + NPAT && songLen < MAXSONG) song[songLen++] = *l - 'A'; songCur = songLen ? songLen - 1 : 0; }
         else if (sscanf(l, "drumlevel %d", v) == 1) drumLevel = clampi(v[0], 0, 100);
+        else if (sscanf(l, "swing %d", v) == 1) swing = clampi(v[0], 50, 75);
         else if (sscanf(l, "basslevel %d", v) == 1) bassLevel = clampi(v[0], 0, 100) / 100.f;
         else if (!strncmp(l, "drm ", 4) && l[4] >= 'A' && l[4] < 'A' + NPAT) {
             auto& t = drums[l[4] - 'A']; int k = 0;
@@ -325,11 +327,12 @@ private:
     float harmWide = 0;
     float chordGain[NTRK] = {1, 1}, chordTo[NTRK] = {1, 1};
     static constexpr int MIX = -2;
-    int holdTrk = -1; float drumF = 0.8f;      // whose knob is being held: -1 = the 303's, MIX = the mixer's
+    int holdTrk = -1; float drumF = 0.8f, swingF = 0;      // whose knob is being held: -1 = the 303's, MIX = the mixer's
     void turn(int k, float by) {
         if (holdTrk == MIX) {
             float* lv[4] = {&bassLevel, &drumF, &trk[0].knob[4], &trk[1].knob[4]};
             if (k < 4) *lv[k] = clamp01(*lv[k] + by);
+            if (k == 4) { swingF = clamp01(swingF + by * 2); swing = 50 + (int)std::lround(swingF * 25); if (songMode) snprintf(msg, sizeof msg, "SWING %d%%", swing); }
             if (k == 1) drumLevel = (int)std::lround(drumF * 100);
             return;
         }
@@ -578,7 +581,7 @@ private:
     }
 
     void tick() {
-        const double len = SR * 60.0 / (bpm * 4.0);
+        const double len = SR * 60.0 / (bpm * 4.0) * (stepIdx % 2 ? 100 - swing : swing) / 50.0;      // swing: the first of each two steps takes longer
         clock += 1.0;
         for (int t = 0; t < NTRK; t++) if (trk[t].gate && clock >= len * 0.8) { trk[t].gate = false; if (!nextLeadHolds(t)) leadOff(t); }
         if (clock >= len) { clock -= len; if (clock > len) clock = 0; startStep((stepIdx + 1) % NSTEP); }
@@ -901,11 +904,12 @@ inline void AcidZero::renderPatterns(const Canvas& c) const {
             if (i == songCur) c.frame(x - 1, y - 1, 19, 16, YEL);
         }
         c.text(0, 149, msg[0] ? msg : "A-H:ADD Z X:MOVE BKSP:DELETE ENTER:EDIT", msg[0] ? YEL : GREY);
-        c.text(0, 160, "J K:EDIT R:BACK S:FILES TAB:LIVE W:MIX", GREY);
+        c.text(0, 160, mixView ? "J K:EDIT R:BACK 9 0:SWING TAB:LIVE W:MIX" : "J K:EDIT R:BACK S:FILES TAB:LIVE W:MIX", GREY);
     } else {
         if (msg[0]) c.text(4, 122, msg, YEL);
         else c.text(4, 122, playing ? "PRESS A-H: STARTS AT THE NEXT BAR" : "PRESS A-H TO CHOOSE A PATTERN", 0xB0B3B6);
-        c.text(0, 138, "BKSP:CLEAR  Z:UNDO", GREY);
+        if (mixView) { snprintf(b, sizeof b, "9 0:SWING %d%%", swing); c.text(4, 138, b, YEL); }
+        else c.text(0, 138, "BKSP:CLEAR  Z:UNDO", GREY);
         snprintf(b, sizeof b, "U I:KEY %s/%sm", kNote[key_], kNote[(key_ + 9) % 12]); c.text(176, 138, b, 0xFFB02E);
         c.text(0, 149, "A-H:PATTERN X:COPY V:PASTE NMLO:MUTE", GREY);
         c.text(0, 160, "SPACE:PLAY TAB:SONG S:FILES R:EDIT W:MIX", GREY);
