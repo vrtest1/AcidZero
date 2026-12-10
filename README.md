@@ -72,6 +72,7 @@ Built for and tried on a Cardputer Zero Lite with Debian 13 (trixie).
 | `A`-`H` | LIVE: start this pattern at the next bar; SONG: add it to the song |
 | `Tab` | LIVE / SONG |
 | `X` / `V` | LIVE: copy / paste a pattern |
+| `Backspace`, `Z` | LIVE: clear a pattern, undo a clear or paste |
 | `Z` / `X`, `Backspace` | SONG: move, delete |
 | `J` / `K` | SONG: choose the pattern to edit |
 | `Enter` | edit |

@@ -70,6 +70,7 @@ Cardputer Zero Lite（Debian 13 trixie）で動かしています。
 | `A`〜`H` | LIVE では次の小節から切り替え、SONG では並びに追加 |
 | `Tab` | LIVE / SONG |
 | `X` / `V` | LIVE でパターンのコピー / 貼り付け |
+| `Backspace`、`Z` | LIVE でパターンの消去、消去・貼り付けの取り消し |
 | `Z` / `X`、`Backspace` | SONG で移動、削除 |
 | `J` / `K` | SONG で編集するパターンを選ぶ |
 | `Enter` | 編集 |

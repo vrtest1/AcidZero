@@ -152,6 +152,9 @@ public:
     bool patView = false, songMode = false, haveClip = false;
     int song[MAXSONG] = {}, songLen = 0, songCur = 0, songPos = -1;
     Step clip[NSTEP];
+    // one step of undo for a pattern that was cleared or pasted over
+    int patUndo = -1; Step undoBass[NSTEP], undoLead[NSTEP]; uint8_t undoDrums[8][NSTEP] = {};
+    void keepPattern(int p) { patUndo = p; undoPat = -1; std::copy(bank[p], bank[p] + NSTEP, undoBass); std::copy(lead[p], lead[p] + NSTEP, undoLead); memcpy(undoDrums, drums[p], sizeof undoDrums); }
     char msg[40] = "";
     // Drums: one pattern per bank slot. 0 = nothing, 1 = hit, 2 = accented hit.
     uint8_t drums[NPAT][NDRUM][NSTEP] = {}, drumClip[NDRUM][NSTEP] = {}, drumUndo[NDRUM][NSTEP] = {};
@@ -179,7 +182,7 @@ public:
     }
     void clearProject() {          // everything empty, knobs as they are
         if (playing) togglePlay();
-        queue = -1; select(0); undoPat = -1; songLen = songCur = 0; songPos = -1; songMode = false; projName.clear(); cursor = 0;
+        queue = -1; select(0); undoPat = patUndo = -1; songLen = songCur = 0; songPos = -1; songMode = false; projName.clear(); cursor = 0;
         for (int p = 0; p < NPAT; p++) for (int i = 0; i < NSTEP; i++) { bank[p][i] = Step(); bank[p][i].rest = true; lead[p][i] = Step(); lead[p][i].note = 60; lead[p][i].rest = true; }
         memset(drums, 0, sizeof drums); bassMute = drumMute = leadMute = false; for (bool& m : rowMute) m = false;
     }
@@ -337,7 +340,21 @@ private:
         else if (c == 'v') {
             const int to = queue >= 0 ? queue : edit_;
             if (!haveClip) snprintf(msg, sizeof msg, "NOTHING COPIED YET");
-            else { for (int i = 0; i < NSTEP; i++) bank[to][i] = clip[i]; memcpy(drums[to], drumClip, sizeof drumClip); std::copy(leadClip, leadClip + NSTEP, lead[to]); undoPat = -1; snprintf(msg, sizeof msg, "PASTED TO %c", 'A' + to); }
+            else { keepPattern(to); for (int i = 0; i < NSTEP; i++) bank[to][i] = clip[i]; memcpy(drums[to], drumClip, sizeof drumClip); std::copy(leadClip, leadClip + NSTEP, lead[to]); undoPat = -1; snprintf(msg, sizeof msg, "PASTED TO %c", 'A' + to); }
+        }
+        else if (c == 8) {            // clear this pattern (or the one waiting to start)
+            const int to = queue >= 0 ? queue : edit_;
+            keepPattern(to);
+            for (int i = 0; i < NSTEP; i++) { bank[to][i] = Step(); bank[to][i].rest = true; lead[to][i] = Step(); lead[to][i].note = 60; lead[to][i].rest = true; }
+            memset(drums[to], 0, sizeof drums[to]);
+            snprintf(msg, sizeof msg, "CLEARED %c  (Z: UNDO)", 'A' + to);
+        }
+        else if (c == 'z') {          // undo; again = redo
+            if (patUndo < 0) snprintf(msg, sizeof msg, "NOTHING TO UNDO");
+            else {
+                for (int i = 0; i < NSTEP; i++) { std::swap(bank[patUndo][i], undoBass[i]); std::swap(lead[patUndo][i], undoLead[i]); for (int d = 0; d < NDRUM; d++) std::swap(drums[patUndo][d][i], undoDrums[d][i]); }
+                undoPat = -1; snprintf(msg, sizeof msg, "UNDO %c", 'A' + patUndo);
+            }
         }
         return true;
     }
@@ -798,6 +815,7 @@ inline void AcidZero::renderPatterns(const Canvas& c) const {
     } else {
         if (msg[0]) c.text(4, 122, msg, YEL);
         else c.text(4, 122, playing ? "PRESS A-H: STARTS AT THE NEXT BAR" : "PRESS A-H TO CHOOSE A PATTERN", 0xB0B3B6);
+        c.text(0, 138, "BKSP:CLEAR PATTERN  Z:UNDO CLEAR/PASTE", GREY);
         c.text(0, 149, "A-H:PATTERN X:COPY V:PASTE N M L:MUTE", GREY);
         c.text(0, 160, "SPACE:PLAY  TAB:SONG  S:FILES  R:EDIT", GREY);
     }
