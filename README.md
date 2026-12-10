@@ -1,73 +1,97 @@
-# AcidZero
+# AcidZero (fork with drums, lead and songs)
 
-An acid bass synthesizer with a 16-step sequencer for the Cardputer Zero (320x170 LCD, Linux arm64), with MIDI input.
+**日本語の説明は [README.ja.md](README.ja.md) にあります。**
 
-![AcidZero](docs/acidzero-main.png)
+A fork of [kurogedelic/AcidZero](https://github.com/kurogedelic/AcidZero), the acid bass synth with a 16-step sequencer for the
+M5Stack Cardputer Zero (320x170 LCD, Linux arm64). Many thanks to Leo Kuroshita for the original. This fork turns it into a small groovebox:
 
-[Settings screen](docs/acidzero-settings.png) · [video: playing, filter moved by MIDI CC](docs/acidzero-play.mp4)
-
-## Controls
-
-Parameters (hold a key to keep changing; it accelerates):
-
-| Keys | Parameter |
+| | |
 | --- | --- |
-| `1` / `2` | CUTOFF down / up |
-| `3` / `4` | RESO |
-| `5` / `6` | ENVMOD |
-| `7` / `8` | DECAY |
-| `9` / `0` | ACCENT |
-| `,` / `.` | TEMPO (BPM 60-200) |
+| ![Bass](docs/fork-303.png) | ![Lead](docs/fork-lead.png) |
+| ![Drums](docs/fork-drums.png) | ![Patterns](docs/fork-patterns.png) |
+| ![Song](docs/fork-song.png) | ![Files](docs/fork-files.png) |
 
-Sequencer:
+## What this fork adds
+
+- **Drums**: 8 synthesised 909-style sounds x 16 steps, with accents and four ready-made beats
+- **Lead**: a melody voice with 13 sounds (saw, pluck, strings, piano ...), held notes, vibrato and a tempo-synced echo
+- **8 patterns (A-H)**, switched live: press one and it starts at the next bar
+- **Song mode**: a list of up to 32 patterns
+- **Files**: save and load songs by name; the current work is also saved by itself
+- **Headphone sound**: chosen automatically when headphones are plugged in (deeper kick, stereo)
+- **Keys**: notes laid out like a piano, tempo and octave without the sym layer, long holds on the knob keys, system volume on fn+S / fn+D
+
+All of it together uses about 11 % of one core on the device.
+
+## Install
+
+Download the `.deb` from [Releases](https://github.com/vrtest1/AcidZero/releases), copy it to the Cardputer Zero and run
+
+```sh
+sudo dpkg -i acidzero_*_arm64.deb
+```
+
+"AcidZero" appears in the launcher after a restart. It replaces the original AcidZero if that is installed; `sudo dpkg -r acidzero` removes it.
+Built for and tried on a Cardputer Zero Lite with Debian 13 (trixie).
+
+## Keys
+
+**Tab** goes round the three instruments: bass > drums > lead. **Space** plays and stops. Hold **Esc** to quit. **fn+S / fn+D**: volume. **fn+F / fn+X**: tempo.
+
+### Bass and lead
 
 | Keys | Does |
 | --- | --- |
-| `Z` / `C` | cursor to the previous / next step |
-| `Q W E R T Y U I O A S D F G H J K L` | enter a note at the cursor (18 keys, a semitone apart) |
-| `B` | SLIDE on this step on / off |
-| `V` | REST on / off |
-| `X` | ACCENT on / off |
-| `N` | waveform (SAW / SQUARE) |
-| `-` / `=` | octave down / up |
-| `Space` | play / stop |
-| `P` | settings |
-| hold `Esc` (about 0.8 s) | quit |
+| `A`-`L` and `W E T Y U O P` | notes, like a piano (`A` = C) |
+| `Z` / `C` | previous / next step |
+| `Enter` | ADV: move on after each note |
+| `N` / `M` | octave down / up |
+| `V`, `X` | rest, accent |
+| `B` | bass: slide; lead: hold the note before |
+| `1`-`0` | the five knobs, two keys each |
+| `Q` | bass: saw / square; lead: next sound (`Backspace`: previous) |
+| `R` | patterns |
+| `I` | settings (MIDI, output) |
 
-## Settings and MIDI
+### Drums
 
-`P` opens the settings (`F` / `X` choose a row, `Z` / `C` change the value, `Enter` acts, `P` or a tap on `Esc` closes). They are saved in `~/.config/acidzero/settings`.
-
-| Row | Does |
+| Keys | Does |
 | --- | --- |
-| MIDI IN | MIDI input on / off |
-| CHANNEL | Omni, or one channel 1-16 |
-| NOTES | play from MIDI notes (while the sequencer is stopped) |
-| CC CUTOFF, RESO, ENVMOD, DECAY, ACCENT, TEMPO | the controller number of each knob (defaults 74, 71, 12, 75, 76, 14); `Enter` starts learn: move a knob on your controller |
-| VOLUME | output level, -30 to 0 dB |
-| RESET CCs | back to the default numbers |
+| `1`-`8` | choose a drum: BD SD CP CH OH LT HT CY |
+| `Q`-`I`, `A`-`K` | the 16 steps: off > hit > accent |
+| `X` | next ready-made beat |
+| `9` / `0` | drum level |
+| `Backspace`, `Z` | clear this drum, undo |
+| `B` / `N` / `M` / `L` | mute this drum / bass / drums / lead |
+| `P` | patterns |
 
-The last line shows the last MIDI message received. MIDI comes in through an ALSA sequencer port named "AcidZero", which connects itself to every MIDI source it finds
-(USB class-compliant devices, network MIDI, virtual ports), also when they appear later. MIDI start / stop start and stop the sequencer.
+### Patterns and songs
+
+| Keys | Does |
+| --- | --- |
+| `A`-`H` | LIVE: start this pattern at the next bar; SONG: add it to the song |
+| `Tab` | LIVE / SONG |
+| `X` / `V` | LIVE: copy / paste a pattern |
+| `Z` / `X`, `Backspace` | SONG: move, delete |
+| `J` / `K` | SONG: choose the pattern to edit |
+| `Enter` | edit |
+| `N` / `M` / `L` | mute bass / drums / lead |
+| `S` | files |
+| `R` | back |
+
+Files are kept in `~/.config/acidzero/songs`.
 
 ## Build
 
-Fetch the sound engine once, then build the device binary and the `.deb` with Docker:
-
 ```sh
 ./scripts/fetch_open303.sh
-./tools/build_arm64.sh          # out/acidzero_arm64 and out/acidzero_0.2.0_arm64.deb
 ```
 
-Install with `sudo dpkg -i out/acidzero_0.2.0_arm64.deb`; "AcidZero" appears in the launcher. A desktop build for trying it out (needs SDL2):
-
-```sh
-D=third_party/open303/Source/DSPCode
-clang++ -O2 -std=c++17 -w -I$D $(sdl2-config --cflags) src/main_sdl.cpp $D/rosic_*.cpp $(sdl2-config --libs) -o out/acidzero_mac
-```
+Then, on a Mac with [zig](https://ziglang.org/), `tools/build_mac.sh FOLDER` cross-builds without Docker; the script says what the folder must hold.
+The original Docker build (`tools/build_arm64.sh`) is still here but has not been tried with these changes.
+The desktop build (`src/main_sdl.cpp`) does not know the new keys yet.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The sound engine is Open303 (MIT, Robin Schmidt), fetched at build time; other notices are in [NOTICE](NOTICE).
-
-Made by Leo Kuroshita ([@kurogedelic](https://github.com/kurogedelic)).
+MIT, see [LICENSE](LICENSE); AcidZero is by Leo Kuroshita ([@kurogedelic](https://github.com/kurogedelic)). The sound engine of the bass is Open303 (MIT, Robin Schmidt), fetched at build time.
+Other notices are in [NOTICE](NOTICE).

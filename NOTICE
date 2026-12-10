@@ -23,3 +23,9 @@ Public domain (Daniel Hepper). third_party/font8x8/font8x8_basic.h, unmodified, 
 4. Libraries linked dynamically
 -------------------------------
 SDL2 (zlib license) and ALSA (LGPL). The .deb depends on them and does not contain them.
+
+5. Changes in this fork
+-----------------------
+The drums (src/drums.hpp), the lead synth (src/lead.hpp), the pattern / song / file screens and the key changes were added
+in the fork at https://github.com/vrtest1/AcidZero, written with Claude Code, under the same MIT License. The original AcidZero is by Leo Kuroshita:
+https://github.com/kurogedelic/AcidZero. All drum and lead sounds are synthesised; no samples are used.
