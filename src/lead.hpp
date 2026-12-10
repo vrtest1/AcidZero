@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
-// Local addition: the lead (melody) synth. One voice (a chord uses three), thirteen sounds, vibrato, and an echo in time with the tempo.
+// Local addition: the lead (melody) synth. One voice (a chord uses three), fourteen sounds, vibrato, and an echo in time with the tempo.
 #pragma once
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
 namespace az {
-constexpr int NLEAD = 13;
-static const char* const kLeadName[NLEAD] = {"SAW", "SOFT", "PLUCK", "ORGAN", "SQUARE", "BELL", "STRINGS", "BRASS", "E.PIANO", "FLUTE", "SYNC", "CHIP", "PIANO"};
+constexpr int NLEAD = 14;
+static const char* const kLeadName[NLEAD] = {"SAW", "SOFT", "PLUCK", "ORGAN", "SQUARE", "BELL", "STRINGS", "BRASS", "E.PIANO", "FLUTE", "SYNC", "CHIP", "PIANO", "GUITAR"};
 
 class Lead {
 public:
@@ -19,6 +20,7 @@ public:
         hz_ = 440.f * std::pow(2.f, (note - 69) / 12.f);
         if (wave == 12 || np_) click_ += last_;       // the piano starts afresh each time: fade out what it cuts off
         if (wave == 12) strike(accent); else np_ = 0;
+        if (wave == 13) pluck(accent); else plucked_ = false;
         acc_ = accent ? 1.f : 0.72f; gate_ = true; rise_ = true; fenv_ = accent ? 1.25f : 0.9f; age_ = 0;
     }
     void off() { gate_ = false; }
@@ -44,6 +46,29 @@ private:
     // piano: each partial is a rotating pair of numbers with its own decay
     static constexpr int NP = 12;
     float pc_[NP], ps_[NP], rc_[NP], rs_[NP]; int np_ = 0; float thump_ = 0;
+    // guitar: a plucked string (a delay line one wave long that slowly loses its highs) into an overdriven amplifier
+    std::vector<float> str_ = std::vector<float>(2048); unsigned sw_ = 0; bool plucked_ = false;
+    float sl_ = 0, loss_ = 0.99f, soft_ = 0.4f, dc_ = 0, gl_ = 0;
+    void pluck(bool accent) {
+        const float L = sr_ / hz_; const int n = std::min(2040, (int)L + 4), pp = std::max(1, (int)(L * 0.13f));
+        float t[2048], lp = 0, mean = 0, e = 0;
+        for (int i = 0; i < n; i++) { const float p = i / L; lp += (0.55f * (1 - 2 * (p - (int)p)) + 0.5f * noise() - lp) * (accent ? 0.75f : 0.5f); t[i] = lp; }
+        for (int i = 0; i < n; i++) { str_[i] = t[i] - 0.7f * t[i >= pp ? i - pp : i - pp + n]; mean += str_[i] / n; }      // picked near the bridge
+        for (int i = 0; i < n; i++) { str_[i] -= mean; e += str_[i] * str_[i] / n; }
+        const float k = e > 0 ? 0.35f / std::sqrt(e) : 0;
+        for (int i = 0; i < n; i++) str_[i] *= k;
+        sw_ = n; sl_ = 0; plucked_ = true;
+    }
+    float guitar() {
+        const float D = 1 / inc_ - soft_; const int d = (int)D; const float t = 1 - (D - d);
+        auto at = [&](int k) { return str_[(sw_ - d + k) & 2047]; };
+        const float a = at(-2), b = at(-1), c = at(0), e = at(1);
+        const float y = b + 0.5f * t * (c - a + t * (2 * a - 5 * b + 4 * c - e + t * (3 * (b - c) + e - a)));
+        str_[sw_++ & 2047] = loss_ * (y + (sl_ - y) * soft_) + 1e-20f; sl_ = y;
+        float o = std::tanh((5 + 16 * tone) * y + 0.25f);
+        dc_ += (o - dc_) * 0.009f; gl_ += (o - dc_ - gl_) * 0.45f;
+        return 0.8f * gl_;
+    }
     float noise() { seed_ ^= seed_ << 13; seed_ ^= seed_ >> 17; seed_ ^= seed_ << 5; return (int)seed_ / 2147483648.f; }
     void strike(bool accent) {
         const float B = 0.00035f * (hz_ / 262.f), bright = 0.55f + 0.5f * (1 - tone) - (accent ? 0.15f : 0);
@@ -80,17 +105,22 @@ private:
 
     void control() {            // every 32 samples
         const bool decays = wave == 2 || wave == 5 || wave == 8 || wave == 12;
-        static const float atk[NLEAD] = {0.003f, 0.022f, 0.0012f, 0.003f, 0.0025f, 0.001f, 0.10f, 0.025f, 0.0015f, 0.05f, 0.004f, 0.001f, 0.0008f};
+        static const float atk[NLEAD] = {0.003f, 0.022f, 0.0012f, 0.003f, 0.0025f, 0.001f, 0.10f, 0.025f, 0.0015f, 0.05f, 0.004f, 0.001f, 0.0008f, 0.001f};
         if (wave == 12 && np_ == 0 && gate_) strike(false);       // switched to the piano while a note sounds
+        if (wave == 13) {
+            if (!plucked_ && gate_) pluck(false);
+            loss_ = std::exp(-6.9f / (hz_ * (4 + 6 * length))); soft_ = std::fmin(0.5f, std::fmax(0.06f, 0.5f * std::pow(330.f / hz_, 1.3f)));
+        }
         age_ += 32 / sr_; lfo_ += 5.4f * 32 / sr_; if (lfo_ >= 1) lfo_ -= 1;
         const float depth = std::fmin(1.f, std::fmax(0.f, (age_ - 0.15f) / 0.25f)) * vib * 0.45f * (wave == 8 || wave == 12 ? 0 : 1);      // comes in late, up to about half a semitone
         inc_ = hz_ * std::pow(2.f, sn(lfo_) * depth / 12.f) / sr_;
         if (wave == 11 && age_ < 0.022f) inc_ *= 2;        // CHIP: a blip an octave up to start with
-        kAtk_ = coef(atk[wave]); kRel_ = coef(wave == 12 ? 0.06f + length * 0.35f : wave == 6 ? 0.12f + length * 0.9f : decays ? 0.03f + length * 0.5f : 0.012f + length * length * 0.6f);
+        kAtk_ = coef(atk[wave]); kRel_ = coef(wave == 12 ? 0.06f + length * 0.35f : wave == 13 ? 0.015f + length * 0.12f : wave == 6 ? 0.12f + length * 0.9f : decays ? 0.03f + length * 0.5f : 0.012f + length * length * 0.6f);
         kDec_ = decays ? coef(wave == 12 ? 30.f : wave == 8 ? 0.5f + length * 1.8f : 0.07f + length * length * 1.6f) : 0; kF_ = coef(wave == 2 ? 0.04f + length * 0.25f : wave == 5 ? 0.12f + length * 0.5f : wave == 8 ? 0.22f + length * 0.4f : wave == 10 ? 0.35f : 0.16f);
-        static const float fAmt[NLEAD] = {1.6f, 0.4f, 3.0f, 0, 0.8f, 0, 0.2f, 0, 0, 0, 0.5f, 0, 0};
+        static const float fAmt[NLEAD] = {1.6f, 0.4f, 3.0f, 0, 0.8f, 0, 0.2f, 0, 0, 0, 0.5f, 0, 0, 0};
         float fc = 350.f * std::pow(2.f, tone * 5.2f + fenv_ * fAmt[wave]) * (0.5f + hz_ / 880.f);
         if (wave == 7) fc *= 0.35f + 2.4f * (1 - std::exp(-age_ / 0.06f)) * (0.45f + 0.55f * std::exp(-age_ / 0.5f)) * acc_;      // BRASS opens as it speaks
+        if (wave == 13) fc = 1500.f * std::pow(2.f, tone * 1.6f);       // the speaker cabinet
         fc = std::fmin(fc, sr_ * 0.4f); g_ = std::tan(3.14159265f * fc / sr_);
     }
     float voice() {
@@ -114,13 +144,14 @@ private:
         case 10: { const float p = step(0, 1), q = p * (1.5f + 2.5f * tone + 2.2f * fenv_); x = 1.15f * std::tanh(2.2f * sn(q - std::floor(q))) * (1 - p); break; }
         case 11: x = 0.62f * pulse(0, 0.125f); break;
         case 12: x = piano(); break;
+        case 13: x = plucked_ ? guitar() : 0; break;
         default: { const float p = step(0, 1), m = step(1, 3.5f); x = 0.85f * sn(p + (0.06f + 0.5f * tone) * fenv_ * sn(m)); break; }
         }
-        if (wave < 3 || wave == 4 || wave == 6 || wave == 7 || wave == 10) {       // low-pass
+        if (wave < 3 || wave == 4 || wave == 6 || wave == 7 || wave == 10 || wave == 13) {       // low-pass
             const float k = 1.05f, a = 1 / (1 + g_ * (g_ + k)), v3 = x - ic2_, v1 = a * ic1_ + a * g_ * v3, v2 = ic2_ + g_ * v1;
             ic1_ = 2 * v1 - ic1_; ic2_ = 2 * v2 - ic2_; x = v2;
         }
-        static const float level[NLEAD] = {1, 1, 1, 1, 1, 1, 1.2f, 1, 0.95f, 0.95f, 0.85f, 1.15f, 1};
+        static const float level[NLEAD] = {1, 1, 1, 1, 1, 1, 1.2f, 1, 0.95f, 0.95f, 0.85f, 1.15f, 1, 1};
         last_ = x * env_ * acc_ * level[wave];
         return last_ + click_;
     }

@@ -15,15 +15,17 @@ M5Stack Cardputer Zero (320x170 LCD, Linux arm64). Many thanks to Leo Kuroshita 
 ## What this fork adds
 
 - **Drums**: 8 synthesised 909-style sounds x 16 steps, with accents and four ready-made beats
-- **Two leads**: each with its own choice of 13 sounds (saw, pluck, strings, piano ...), held notes, vibrato and a tempo-synced echo
+- **Two leads**: each with its own choice of 14 sounds (saw, strings, piano, distorted guitar ...), held notes, vibrato and a tempo-synced echo
+- **Harmony**: lead 1 adds a second voice by itself, a 3rd, 5th, 6th or octave away, in the key of the song
 - **Chords**: lead 2 plays three-note chords from one key: major, minor, 7th, minor 7, sus 4, dim, power
 - **8 patterns (A-H)**, switched live: press one and it starts at the next bar
+- **Mixer**: levels for bass, drums and both leads
 - **Song mode**: a list of up to 32 patterns
 - **Files**: save and load songs by name; the current work is also saved by itself
 - **Headphone sound**: chosen automatically when headphones are plugged in (deeper kick, stereo)
 - **Keys**: notes laid out like a piano, tempo and octave without the sym layer, long holds on the knob keys, system volume on fn+S / fn+D
 
-All of it together uses about 16 % of one core on the device.
+All of it together uses about 21 % of one core on the device.
 
 ## Install
 
@@ -53,7 +55,7 @@ Built for and tried on a Cardputer Zero Lite with Debian 13 (trixie).
 | `1`-`0` | the five knobs, two keys each |
 | `Q` | bass: saw / square; lead: next sound (`Backspace`: previous) |
 | `R` | patterns |
-| `I` | bass, lead 1: settings (MIDI, output); lead 2: kind of chord for this step and the next notes |
+| `I` | bass: settings (MIDI, output); lead 1: harmony, lead 2: chord, for this step and the next notes |
 
 ### Drums
 
@@ -79,6 +81,8 @@ Built for and tried on a Cardputer Zero Lite with Debian 13 (trixie).
 | `J` / `K` | SONG: choose the pattern to edit |
 | `Enter` | edit |
 | `N` / `M` / `L` / `O` | mute bass / drums / lead 1 / lead 2 |
+| `U` / `I` | the key of the song, for the harmony |
+| `W` | mixer: `1`-`8` set the levels of bass, drums, lead 1, lead 2; `W` again: back to the bass knobs |
 | `S` | files |
 | `R` | back |
 

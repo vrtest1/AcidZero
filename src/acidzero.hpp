@@ -24,6 +24,12 @@ constexpr int W = 320, H = 170, SR = 44100, NSTEP = 16;
 
 struct Step { int note = 36; bool rest = false, acc = false, slide = false; int chord = 0; };
 
+// Harmony for the first lead: a second voice that keeps to the song's key. It takes the first of the two intervals that is in the key.
+constexpr int NHARM = 7;
+static const char* const kHarmName[NHARM] = {"OFF", "3RD UP", "3RD DOWN", "5TH UP", "6TH UP", "OCT UP", "OCT DOWN"};
+static const char* const kHarmSign[NHARM] = {"-", "+3", "-3", "+5", "+6", "+8", "-8"};
+static const int kHarm[NHARM][2] = {{0, 0}, {4, 3}, {-3, -4}, {7, 6}, {9, 8}, {12, 12}, {-12, -12}};
+static const char* const kNote[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
 // Chords for the second lead: semitones above the root. Three notes at most.
 constexpr int NCHORD = 8, NTRK = 2;
 static const char* const kChordName[NCHORD] = {"OFF", "MAJOR", "MINOR", "7TH", "MINOR 7", "SUS 4", "DIM", "POWER"};
@@ -44,7 +50,7 @@ public:
         for (int p = 1; p < NPAT; p++) for (int i = 0; i < NSTEP; i++) bank[p][i].rest = true;
         for (Track& t : trk) for (auto& p : t.step) for (Step& s : p) s = noStep();
         trk[1].wave = 6; trk[1].chord = 1; trk[1].knob[3] = 0.25f; trk[1].knob[4] = 0.50f;
-        syn[0].emplace_back(SR); for (int v = 0; v < 3; v++) syn[1].emplace_back(SR, v == 0);      // the first voice carries the echo
+        syn[0].emplace_back(SR); syn[0].emplace_back(SR, false); for (int v = 0; v < 3; v++) syn[1].emplace_back(SR, v == 0);      // the first voice carries the echo
     }
 
     // ---- audio ----
@@ -67,12 +73,14 @@ public:
             else if (previewLeft > 0 && --previewLeft == 0 && held >= 0) { synth.noteOn(held, 0, 0); held = -1; }
             double y = synth.getSample();
             y = std::tanh(y * kDrive);                 // soft limiter: peaks stay under full scale, average level goes up
-            bassGain += ((bassMute ? 0.0 : 1.0) - bassGain) * 0.002;
+            bassGain += ((bassMute ? 0.0 : bassLevel * bassLevel * 1.5625) - bassGain) * 0.002;      // level 80 = as it always was
             float d[2], ld[2] = {0, 0}; drumKit.next(d[0], d[1]);      // local change: drums and leads
             for (int t = 0; t < NTRK; t++) {
-                float x = 0, l, r; for (Lead& s : syn[t]) x += s.dry();
+                float x = 0, l, r, y = 0; for (Lead& s : syn[t]) { y = s.dry(); x += y; }
+                const float side = t ? 0 : (x - 2 * y) * harmWide;       // harmony on headphones: one voice to each side
+                if (!t) harmWide += ((hp && chordTo[0] < 1 ? 0.4f : 0.f) - harmWide) * 0.003f;
                 chordGain[t] += (chordTo[t] - chordGain[t]) * 0.003f;
-                syn[t][0].addEcho(x * chordGain[t], l, r);
+                syn[t][0].addEcho(x * chordGain[t], l, r); l += side * chordGain[t]; r -= side * chordGain[t];
                 ld[0] += l * (float)leadGain[t]; ld[1] += r * (float)leadGain[t];
             }
             if (!hp) ld[0] = ld[1] = (ld[0] + ld[1]) * 0.5f;
@@ -106,8 +114,8 @@ public:
         if (hk >= 0) {
             holdIdle = 0;
             if (!repeat || holdKnob != hk || holdDir != hd) {
-                holdKnob = hk; holdDir = hd; holdT = 0; holdTrk = leadView && !patView ? leadNo : -1; holdTick = 0; bpmF = bpm;
-                if (hk < 5) { float& kn = (holdTrk >= 0 ? trk[holdTrk].knob : knob)[hk]; kn = clamp01(kn + hd * 0.02f); applyParams(); }
+                holdKnob = hk; holdDir = hd; holdT = 0; holdTrk = patView ? (mixView ? MIX : -1) : leadView ? leadNo : -1; drumF = drumLevel / 100.f; holdTick = 0; bpmF = bpm;
+                if (hk < 5) turn(hk, hd * 0.02f);
                 else bpm = clampi(bpm + (int)hd, 60, 200), bpmF = bpm;
             }
             return;
@@ -159,6 +167,7 @@ public:
 
     // ---- state (read by renderer / tests) ----
     float knob[5] = {0.40f, 0.60f, 0.60f, 0.30f, 0.50f};  // cutoff, reso, envmod, decay, accent
+    float bassLevel = 0.8f; bool mixView = false;        // mixView: the number keys on the pattern screen set the levels
     int bpm = 130, octave = 0, cursor = 0, stepIdx = 0;
     bool playing = false, square = false, advance = false;
     // Pattern bank: pat = the pattern on the step screen, play = the one sounding (they differ only in song mode).
@@ -176,14 +185,21 @@ public:
     // Drums: one pattern per bank slot. 0 = nothing, 1 = hit, 2 = accented hit.
     uint8_t drums[NPAT][NDRUM][NSTEP] = {}, drumClip[NDRUM][NSTEP] = {}, drumUndo[NDRUM][NSTEP] = {};
     int drumSel = 0, drumLevel = 80, undoPat = -1, beat = -1;
-    // The two leads. Steps: rest, acc as for the bass; slide = the step holds the note before it; chord = the second lead only.
+    // The two leads. Steps: rest, acc as for the bass; slide = the step holds the note before it; chord = the kind of harmony (first lead) or chord (second).
     struct Track {
         Step step[NPAT][NSTEP], clip[NSTEP], undo[NSTEP];
         float knob[5] = {0.55f, 0.40f, 0.30f, 0.40f, 0.60f};      // tone, length, vibrato, echo, level
-        int wave = 0, oct = 0, chord = 0;                         // chord: the kind the next note gets
+        int wave = 0, oct = 0, chord = 0;                         // chord: the kind of chord (first lead: harmony) the next note gets
         bool mute = false, gate = false; int offIn = 0, note = -1;
     } trk[NTRK];
     static Step noStep() { Step s; s.note = 60; s.rest = true; return s; }
+    int key_ = 0;                                                 // the song's key: 0 = C major / A minor, 1 = C# / A#m ...
+    bool inKey(int note) const { return 0xAB5 >> ((note - key_ + 120) % 12) & 1; }
+    void harmony(int t, int note, int kind, int o[3]) const {     // semitones of each voice from the note, 99 = silent
+        o[0] = 0; o[1] = o[2] = 99;
+        if (t) { for (int v = 1; v < 3; v++) if (kChord[kind][v] >= 0) o[v] = kChord[kind][v]; }
+        else if (kind) o[1] = kHarm[kind][inKey(note + kHarm[kind][0]) ? 0 : 1];
+    }
     bool leadView = false; int leadNo = 0;                        // leadNo: the lead on screen, 0 or 1
     bool drumView = false, bassMute = false, drumMute = false, rowMute[NDRUM] = {};
     void select(int p) { edit_ = play = p; pat = bank[p]; }
@@ -203,7 +219,7 @@ public:
     }
     void clearProject() {          // everything empty, knobs as they are
         if (playing) togglePlay();
-        queue = -1; select(0); undoPat = patUndo = -1; songLen = songCur = 0; songPos = -1; songMode = false; projName.clear(); cursor = 0;
+        queue = -1; select(0); undoPat = patUndo = -1; songLen = songCur = 0; songPos = -1; songMode = false; projName.clear(); cursor = 0; key_ = 0;
         for (int p = 0; p < NPAT; p++) for (int i = 0; i < NSTEP; i++) { bank[p][i] = Step(); bank[p][i].rest = true; for (Track& t : trk) t.step[p][i] = noStep(); }
         memset(drums, 0, sizeof drums); bassMute = drumMute = false; for (Track& t : trk) t.mute = false; for (bool& m : rowMute) m = false;
     }
@@ -233,8 +249,8 @@ public:
             for (float k : t.knob) { snprintf(b, sizeof b, " %d", (int)std::lround(k * 1000)); s += b; }
             s += '\n';
         }
-        snprintf(b, sizeof b, "chord %d\n", trk[1].chord); s += b;
-        snprintf(b, sizeof b, "drumlevel %d\n", drumLevel); s += b;
+        snprintf(b, sizeof b, "chord %d\nharm %d\nkey %d\n", trk[1].chord, trk[0].chord, key_); s += b;
+        snprintf(b, sizeof b, "drumlevel %d\nbasslevel %d\n", drumLevel, (int)std::lround(bassLevel * 100)); s += b;
         return s;
     }
     void loadLine(const char* l) {
@@ -244,17 +260,20 @@ public:
         else if (sscanf(l, "lead %d %d %d %d %d %d %d", v, v + 1, v + 2, v + 3, v + 4, v + 5, v + 6) == 7 || sscanf(l, "syn2 %d %d %d %d %d %d %d", v, v + 1, v + 2, v + 3, v + 4, v + 5, v + 6) == 7) {
             Track& t = trk[l[0] == 's']; t.wave = clampi(v[0], 0, NLEAD - 1); t.oct = clampi(v[1], -2, 2); for (int i = 0; i < 5; i++) t.knob[i] = clamp01(v[i + 2] / 1000.f); }
         else if (sscanf(l, "chord %d", v) == 1) trk[1].chord = clampi(v[0], 0, NCHORD - 1);
+        else if (sscanf(l, "harm %d", v) == 1) trk[0].chord = clampi(v[0], 0, NHARM - 1);
+        else if (sscanf(l, "key %d", v) == 1) key_ = clampi(v[0], 0, 11);
         else if (sscanf(l, "knobs %d %d %d %d %d", v, v + 1, v + 2, v + 3, v + 4) == 5) { for (int i = 0; i < 5; i++) knob[i] = clamp01(v[i] / 1000.f); applyParams(); }
         else if (sscanf(l, "misc %d %d %d %d", v, v + 1, v + 2, v + 3) == 4) { bpm = clampi(v[0], 60, 200); bpmF = bpm; square = v[1] != 0; songMode = v[3] != 0; select(clampi(v[2], 0, NPAT - 1)); applyParams(); }
         else if (!strncmp(l, "song", 4)) { songLen = 0; for (l += 4; *l; l++) if (*l >= 'A' && *l < 'A' + NPAT && songLen < MAXSONG) song[songLen++] = *l - 'A'; songCur = songLen ? songLen - 1 : 0; }
         else if (sscanf(l, "drumlevel %d", v) == 1) drumLevel = clampi(v[0], 0, 100);
+        else if (sscanf(l, "basslevel %d", v) == 1) bassLevel = clampi(v[0], 0, 100) / 100.f;
         else if (!strncmp(l, "drm ", 4) && l[4] >= 'A' && l[4] < 'A' + NPAT) {
             auto& t = drums[l[4] - 'A']; int k = 0;
             for (l += 5; *l && k < NDRUM * NSTEP; l++) if (*l >= '0' && *l <= '2') { t[k / NSTEP][k % NSTEP] = *l - '0'; k++; }
         }
         else if ((!strncmp(l, "pat ", 4) || !strncmp(l, "led ", 4) || !strncmp(l, "ld2 ", 4)) && l[4] >= 'A' && l[4] < 'A' + NPAT) {
             const bool bass = l[0] == 'p', two = l[2] == '2'; Step* t = (bass ? bank : trk[two].step)[l[4] - 'A']; l += 5; int note, fl, n;
-            for (int i = 0; i < NSTEP && sscanf(l, " %d:%d%n", &note, &fl, &n) == 2; i++, l += n) { t[i].note = clampi(note, 24, bass ? 96 : 108); t[i].rest = fl & 1; t[i].acc = fl & 2; t[i].slide = fl & 4; t[i].chord = two ? fl >> 3 & 7 : 0; }
+            for (int i = 0; i < NSTEP && sscanf(l, " %d:%d%n", &note, &fl, &n) == 2; i++, l += n) { t[i].note = clampi(note, 24, bass ? 96 : 108); t[i].rest = fl & 1; t[i].acc = fl & 2; t[i].slide = fl & 4; t[i].chord = bass ? 0 : std::min(fl >> 3 & 7, (two ? NCHORD : NHARM) - 1); }
         }
     }
 
@@ -302,13 +321,24 @@ private:
     rosic::Open303 synth;
     Drums drumKit{(double)SR};
     double bassGain = 1;
-    std::vector<Lead> syn[NTRK];       // one voice for the first lead, three for the second
+    std::vector<Lead> syn[NTRK];       // two voices for the first lead (melody, harmony), three for the second
+    float harmWide = 0;
     float chordGain[NTRK] = {1, 1}, chordTo[NTRK] = {1, 1};
-    int holdTrk = -1;                  // whose knob is being held: -1 = the 303's
+    static constexpr int MIX = -2;
+    int holdTrk = -1; float drumF = 0.8f;      // whose knob is being held: -1 = the 303's, MIX = the mixer's
+    void turn(int k, float by) {
+        if (holdTrk == MIX) {
+            float* lv[4] = {&bassLevel, &drumF, &trk[0].knob[4], &trk[1].knob[4]};
+            if (k < 4) *lv[k] = clamp01(*lv[k] + by);
+            if (k == 1) drumLevel = (int)std::lround(drumF * 100);
+            return;
+        }
+        float& kn = (holdTrk >= 0 ? trk[holdTrk].knob : knob)[k]; kn = clamp01(kn + by); applyParams();
+    }
     void leadOn(int t, int note, int chord, bool acc) {
-        const int* c = kChord[t ? chord : 0];
-        for (size_t v = 0; v < syn[t].size(); v++) if (c[v] >= 0) syn[t][v].on(note + c[v], acc); else syn[t][v].off();
-        chordTo[t] = c[1] >= 0 ? 0.55f : 1.f;
+        int o[3]; harmony(t, note, chord, o);
+        for (size_t v = 0; v < syn[t].size(); v++) if (o[v] != 99) syn[t][v].on(note + o[v], acc); else syn[t][v].off();
+        chordTo[t] = o[1] == 99 ? 1.f : t ? 0.55f : 0.72f;
     }
     void leadOff(int t) { for (Lead& s : syn[t]) s.off(); }
     bool nextLeadHolds(int t) const {        // does the coming step hold the lead's note?
@@ -326,7 +356,7 @@ private:
         if (holdIdle > 5.0) { holdKnob = -1; return; }          // lost key-up: stop by itself (local change: 1 -> 5 s, this keyboard sends no auto-repeat)
         if (holdT < 0.3) return;                                // short press = single step
         const double rate = 0.25 + std::fmin(holdT - 0.3, 2.0) * 0.4;  // full range per second: 0.25 -> ~1.05
-        if (holdKnob < 5) { float& kn = (holdTrk >= 0 ? trk[holdTrk].knob : knob)[holdKnob]; kn = clamp01(kn + (float)(holdDir * rate * dt)); applyParams(); }
+        if (holdKnob < 5) turn(holdKnob, (float)(holdDir * rate * dt));
         else { bpmF = std::fmin(200.0, std::fmax(60.0, bpmF + holdDir * rate * 140.0 * dt)); bpm = (int)std::lround(bpmF); }
     }
 
@@ -339,6 +369,12 @@ private:
         if (c == 'r' || c == 'p' || c == 27) { patView = false; return true; }
         if (c == 's') { fileView = true; fileMode = FM_LIST; fileReq = F_LIST; return true; }
         if (c == 'n' || c == 'm' || c == 'l' || c == 'o') { muteKey(c); return true; }
+        if (c == 'w') { mixView = !mixView; return true; }
+        if (c == 'i' || c == 'u') {
+            key_ = (key_ + (c == 'i' ? 1 : 11)) % 12;
+            snprintf(msg, sizeof msg, "KEY %s MAJOR / %s MINOR", kNote[key_], kNote[(key_ + 9) % 12]);
+            return true;
+        }
         if (c == '\t') {
             songMode = !songMode; songPos = -1; queue = -1;
             if (!songMode) select(play);
@@ -437,7 +473,7 @@ private:
     bool leadKey(char c, bool repeat) {
         static const char* keys = "awsedftgyhujkolp";
         const char* q = c ? strchr(keys, c) : nullptr;
-        if (!q && !strchr("bvxnmq\n\b", c) && !(c == 'i' && leadNo)) return false;      // I: chords, on the second lead
+        if (!q && !strchr("bvxnmq\n\b", c) && c != 'i') return false;      // I: harmony or chord
         if (!c) return false;
         if (repeat) return true;
         Track& t = trk[leadNo];
@@ -451,7 +487,7 @@ private:
             case 'x': if (!s.rest && !s.slide) s.acc = !s.acc; break;
             case 'n': t.oct = clampi(t.oct - 1, -2, 2); break;
             case 'm': t.oct = clampi(t.oct + 1, -2, 2); break;
-            case 'i': t.chord = ((!s.rest ? s.chord : t.chord) + 1) % NCHORD; if (!s.rest) { s.chord = t.chord; hear(); } break;      // this step's, and the next notes'
+            case 'i': t.chord = ((!s.rest ? s.chord : t.chord) + 1) % (leadNo ? NCHORD : NHARM); if (!s.rest) { s.chord = t.chord; hear(); } break;      // this step's, and the next notes'
             case 'q': case 8: t.wave = (t.wave + (c == 8 ? NLEAD - 1 : 1)) % NLEAD;      // Backspace: the sound before
                 if (!playing) { for (Lead& v : syn[leadNo]) v.wave = t.wave; leadOn(leadNo, 60 + 12 * t.oct, t.chord, false); t.offIn = SR / (leadNo ? 2 : 3); } break;
             case '\n': advance = !advance; break;
@@ -654,7 +690,7 @@ inline void AcidZero::render(uint32_t* px) const {
 
     // ---- sequencer strip ----
     c.rect(0, 75, W, 95, STRIP);
-    c.text(0, 131, "A", ORANGE); c.text(0, 141, two ? "C" : L ? "H" : "S", ORANGE);
+    c.text(0, 131, "A", ORANGE); c.text(0, 141, two ? "C" : L ? "H" : "S", ORANGE);      // chord, harmony, slide
     static const char* nn[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
     for (int i = 0; i < NSTEP; i++) {
         const int x0 = 8 + i * 19; const Step& s = pat[i];
@@ -676,18 +712,14 @@ inline void AcidZero::render(uint32_t* px) const {
         char nb[4]; snprintf(nb, sizeof nb, "%d", i + 1);
         c.textc(x0 + 8, 120, nb, i == cursor ? 0xFFFFFF : ORANGE);
         c.rect(x0 + 4, 131, 8, 6, s.acc ? LEDON : LEDOFF);
-        if (!two) c.rect(x0 + 4, 141, 8, 6, s.slide ? 0xFFB02E : 0x4A3A16);
-        else if (!s.rest) c.textc(x0 + 8, 140, kChordSign[s.chord], s.chord ? 0xFFB02E : 0x6A6D70);       // which chord
+        if (!L) c.rect(x0 + 4, 141, 8, 6, s.slide ? 0xFFB02E : 0x4A3A16);
+        else if (!s.rest) c.textc(x0 + 8, 140, (two ? kChordSign : kHarmSign)[s.chord], s.chord ? 0xFFB02E : 0x6A6D70);       // which chord
     }
-    if (two) {
-        char cb[32]; snprintf(cb, sizeof cb, "I:CHORD %s", kChordName[T.chord]);
+    if (L) {
+        char cb[32]; snprintf(cb, sizeof cb, two ? "I:CHORD %s" : "I:HARM %s", (two ? kChordName : kHarmName)[T.chord]);
         c.text(0, 153, cb, 0xFFB02E);
         c.text(128, 153, "B:HOLD V:RST X:ACC R:PAT", 0x9A9A9A);
-        c.text(0, 161, "A-P:NOTE Q:SOUND N M:OCT TAB:303 ENT:ADV", 0x9A9A9A);
-    }
-    else if (L) {
-        c.text(0, 153, "Z C:STEP B:HOLD V:REST X:ACC R:PATTERN", 0x9A9A9A);
-        c.text(0, 161, "A-P:NOTE Q:SOUND NM:OCT TAB:LD2 ENT:ADV", 0x9A9A9A);
+        c.text(0, 161, two ? "A-P:NOTE Q:SOUND N M:OCT TAB:303 ENT:ADV" : "A-P:NOTE Q:SOUND NM:OCT TAB:LD2 ENT:ADV", 0x9A9A9A);
     }
     else c.text(0, 153, "Z C:STEP X:ACC V:REST B:SLD NM:OCT R:PAT", 0x9A9A9A);
     if (!L) c.text(0, 161, "A-P:NOTE Q:WAV TAB:DRUM I:SET fnFX:BPM", 0x9A9A9A);
@@ -850,7 +882,16 @@ inline void AcidZero::renderPatterns(const Canvas& c) const {
         if (off[i]) c.text(x + 44, 94, "MUTE", LED); else c.text(x + 58, 94, "ON", 0xFFFFFF);
     }
     snprintf(b, sizeof b, "CUT%d RES%d ENV%d DEC%d ACC%d", (int)std::lround(cutoffHz()), (int)std::lround(knob[1] * 100), (int)std::lround(knob[2] * 100), (int)std::lround(200 + knob[3] * 1800), (int)std::lround(knob[4] * 100));
-    c.text(4, 105, b, bassMute ? 0x8C8F92 : 0xFF9A6A);
+    if (!mixView) c.text(4, 105, b, bassMute ? 0x8C8F92 : 0xFF9A6A);
+    else {          // levels, each with the two number keys that set it
+        const float lv[4] = {bassLevel, drumLevel / 100.f, trk[0].knob[4], trk[1].knob[4]};
+        for (int i = 0; i < 4; i++) {
+            const int x = 3 + i * 79;
+            snprintf(b, sizeof b, "%d %d", i * 2 + 1, i * 2 + 2); c.text(x + 2, 105, b, YEL);
+            c.rect(x + 29, 106, 22, 5, 0x36383B); c.rect(x + 29, 106, (int)std::lround(lv[i] * 22), 5, pcol[i] + 0x202020);
+            snprintf(b, sizeof b, "%d", (int)std::lround(lv[i] * 100)); c.text(x + 53, 105, b, 0xFFFFFF);
+        }
+    }
     if (songMode) {
         for (int i = 0; i < MAXSONG; i++) {
             const int x = 4 + (i % 16) * 19 + (i % 16) / 4 * 2, y = 115 + (i / 16) * 16;
@@ -860,13 +901,14 @@ inline void AcidZero::renderPatterns(const Canvas& c) const {
             if (i == songCur) c.frame(x - 1, y - 1, 19, 16, YEL);
         }
         c.text(0, 149, msg[0] ? msg : "A-H:ADD Z X:MOVE BKSP:DELETE ENTER:EDIT", msg[0] ? YEL : GREY);
-        c.text(0, 160, "J K:CHOOSE EDIT R:BACK S:FILES TAB:LIVE", GREY);
+        c.text(0, 160, "J K:EDIT R:BACK S:FILES TAB:LIVE W:MIX", GREY);
     } else {
         if (msg[0]) c.text(4, 122, msg, YEL);
         else c.text(4, 122, playing ? "PRESS A-H: STARTS AT THE NEXT BAR" : "PRESS A-H TO CHOOSE A PATTERN", 0xB0B3B6);
-        c.text(0, 138, "BKSP:CLEAR PATTERN  Z:UNDO CLEAR/PASTE", GREY);
+        c.text(0, 138, "BKSP:CLEAR  Z:UNDO", GREY);
+        snprintf(b, sizeof b, "U I:KEY %s/%sm", kNote[key_], kNote[(key_ + 9) % 12]); c.text(176, 138, b, 0xFFB02E);
         c.text(0, 149, "A-H:PATTERN X:COPY V:PASTE NMLO:MUTE", GREY);
-        c.text(0, 160, "SPACE:PLAY  TAB:SONG  S:FILES  R:EDIT", GREY);
+        c.text(0, 160, "SPACE:PLAY TAB:SONG S:FILES R:EDIT W:MIX", GREY);
     }
 }
 
