@@ -103,7 +103,7 @@ public:
         if (settings) { if (!repeat) settingsKey(c); return; }
         if (fileView) { if (fileKey(c, repeat)) return; }
         else if (patView) { if (patKey(c, repeat)) return; }
-        else if (c == (drumView ? 'p' : 'r')) { if (!repeat) { patView = pickEdit = true; msg[0] = 0; } return; }
+        else if (c == 27 || c == (drumView ? 'p' : 'r')) { if (!repeat) { patView = pickEdit = true; msg[0] = 0; } return; }
         else if (c == '\t') { if (!repeat) { const int v = ((drumView ? 1 : leadView ? 2 + leadNo : 0) + 1) % 4; drumView = v == 1; leadView = v >= 2; leadNo = v == 3; msg[0] = 0; } return; }      // 303 > drums > lead 1 > lead 2
         else if (drumView) { if (drumKey(c, repeat)) return; }
         else if (leadView && leadKey(c, repeat)) return;
@@ -359,9 +359,9 @@ public:
     void mpd218() {      // only the MPD218 gets these
         binds[1].clear();
              // Akai MPD218 as it leaves the factory: pads = notes 36-83 on channel 10 in three banks
-        static const char* a[16] = {"pata", "patb", "patc", "patd", "pate", "patf", "patg", "path", "play", "tap", "mixer", "key-tab", "mute1", "mute2", "mute3", "mute4"};
+        static const char* a[16] = {"pata", "patb", "patc", "patd", "pate", "patf", "patg", "path", "play", "tap", "screen-patterns", "key-tab", "mute1", "mute2", "mute3", "mute4"};
         for (int i = 0; i < 16; i++) {
-            bind(true, 9, 36 + i, functionById("spad" + std::to_string(i + 1)), 1);
+            bind(true, 9, 36 + i, functionById(i < 8 ? "spad" + std::to_string(i + 1) : a[i]), 1);      // pads 9-16 do the same on every screen
             bind(true, 9, 68 + i, functionById(a[i]), 1);
             bind(true, 9, 52 + i, functionById("step" + std::to_string((3 - i / 4) * 4 + i % 4 + 1)), 1);       // step 1 = top left
         }
@@ -1078,7 +1078,7 @@ inline void AcidZero::renderDrums(const Canvas& c) const {
     for (int i = 0; i < NSTEP; i++) { char s[2] = {k[i], 0}; c.textc(gx + i * cw + 7, 138, s, i < 8 ? 0xFFFFFF : YEL); }
     c.text(4, 138, "STEP", GREY);
     c.text(0, 150, "1-8:DRUM 9 0:LEVEL X:BEAT BKSP:CLEAR", GREY);
-    c.text(0, 161, "Z:UNDO B N M L O:MUTE TAB:LEAD P:PATTERN", GREY);
+    c.text(0, 161, "Z:UNDO B N M L O:MUTE TAB:LEAD ESC:PAT", GREY);
 }
 
 // Pattern screen: the 8 patterns and, in song mode, the list they play in.

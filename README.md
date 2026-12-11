@@ -42,7 +42,7 @@ Built for and tried on a Cardputer Zero Lite with Debian 13 (trixie).
 
 ## Keys
 
-**Tab** goes round the instruments: bass > drums > lead 1 > lead 2. **Space** plays and stops. Hold **Esc** to quit. **fn+S / fn+D**: volume. **fn+F / fn+X**: tempo.
+**Tab** goes round the instruments: bass > drums > lead 1 > lead 2. **Space** plays and stops. **Esc** opens the pattern screen and goes back; hold it to quit. **fn+S / fn+D**: volume. **fn+F / fn+X**: tempo.
 
 ### Bass and leads
 
@@ -105,13 +105,26 @@ The MPD218 must send what it sends as it leaves the factory: pads = notes 36-83 
 
 **Pads** (1 = bottom left, 16 = top right)
 
+Pads 9-16 of banks A and C do the same on every screen:
+
+| Pad | Does |
+| --- | --- |
+| 9 | play / stop |
+| 10 | tap tempo |
+| 11 | open the pattern screen, or go back |
+| 12 | next instrument; on the pattern screen LIVE / SONG |
+| 13-16 | mute bass, drums, lead 1, lead 2 |
+
+Pads 1-8, and bank B:
+
 | Bank | Bass and leads | Drums | Patterns |
 | --- | --- | --- | --- |
-| A | the 16 note keys from the left (they follow the octave) | the 8 drums, twice | 1-8 patterns A-H, 9 play / stop, 10 tap tempo, 11 mixer, 12 LIVE / SONG, 13-16 mute bass, drums, lead 1, lead 2 |
-| B | move to step 1-16 (1 = top left) | set step 1-16 | - |
-| C | as bank A on the pattern screen | as bank A on the pattern screen | play the instrument you came from |
+| A, 1-8 | 8 notes, from C (they follow the octave) | the 8 drums | patterns A-H |
+| B, 1-16 | move to step 1-16 (1 = top left) | set step 1-16 | - |
+| C, 1-8 | patterns A-H | patterns A-H | play the instrument you came from |
 
 Pads play sounds; they do not write into the pattern (bank B on the drum screen does). Bass notes from the pads are silent while the sequencer runs.
+The mixer is on the `W` key of the pattern screen.
 
 ### Assign pads and knobs yourself
 
