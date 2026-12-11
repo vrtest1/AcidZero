@@ -3,7 +3,11 @@
 // Cardputer Zero build: LCD via /dev/fb0 (mmap), keyboard via evdev, sound via SDL2 (PipeWire).
 // Pattern follows CardputerZero-Dev/apps/basic/src/fbdev.cpp. Hold Esc ~0.8 s to quit.
 #include "acidzero.hpp"
+#include "export.hpp"
 #include "midi_alsa.hpp"
+#include <atomic>
+#include <thread>
+#include <sys/resource.h>
 #include <SDL.h>
 #include <algorithm>
 #include <ctime>
@@ -94,6 +98,32 @@ static bool readFile(const std::string& p, std::string& s) {
     while ((n = fread(b, 1, sizeof b, f)) > 0 && s.size() < 100000) s.append(b, n);
     fclose(f); return s.compare(0, 17, "acidzero-patterns") == 0;
 }
+// MIDI and WAV files go to ~/Music/AcidZero, named after the song.
+static std::string exportPath(const std::string& name, const char* ext) {
+    const char* h = getenv("HOME"); std::string d = std::string(h ? h : ".") + "/Music"; mkdir(d.c_str(), 0755);
+    d += "/AcidZero"; mkdir(d.c_str(), 0755);
+    return d + "/" + (name.empty() ? "untitled" : name) + ext;
+}
+// The WAV is played into its file on a thread of its own, so that the music and the screen go on.
+struct WavJob {
+    std::thread th; std::atomic<int> pct{0}; std::atomic<bool> stop{false}, done{false}; bool ok = false; std::string name;
+    bool busy() const { return th.joinable(); }
+    void start(const az::Snapshot& s, const std::string& n) {
+        name = n; pct = 0; stop = done = ok = false;
+        th = std::thread([this, s] {
+            setpriority(PRIO_PROCESS, 0, 10);                       // on Linux: this thread only
+            const std::string path = exportPath(name, ".wav"), t = path + ".new";
+            if (FILE* f = fopen(t.c_str(), "wb")) {
+                ok = az::writeWav(s, f, [this](int p) { pct = p; return !stop; });
+                ok = fsync(fileno(f)) == 0 && ok; ok = fclose(f) == 0 && ok;
+                ok = ok && rename(t.c_str(), path.c_str()) == 0;
+                if (!ok) unlink(t.c_str());
+            }
+            done = true;
+        });
+    }
+    ~WavJob() { stop = true; if (th.joinable()) th.join(); }
+} static wavJob;
 static std::string upper(std::string s) { for (char& c : s) if (c >= 'a' && c <= 'z') c -= 32; return s; }
 // Do what the file screen asked for. Loading and NEW first put the current song in "before-load", which UNDO swaps back.
 template <class L> static void fileWork(az::AcidZero& a, L locked) {
@@ -121,6 +151,12 @@ template <class L> static void fileWork(az::AcidZero& a, L locked) {
             else { locked([&] { put(text); }); msg = "BACK TO THE SONG BEFORE"; }
             break;
         case az::AcidZero::F_DELETE: msg = rename(songPath(n).c_str(), (songPath(n) + ".deleted").c_str()) == 0 ? "DELETED " + upper(n) : "COULD NOT DELETE"; break;
+        case az::AcidZero::F_MIDI:
+            locked([&] { text = az::midiFile(a); });
+            msg = writeFile(exportPath(n, ".mid"), text) ? upper(n.empty() ? "untitled" : n) + ".MID IS IN MUSIC/ACIDZERO" : "COULD NOT WRITE THE MIDI FILE"; break;
+        case az::AcidZero::F_WAV:
+            if (!wavJob.busy()) { az::Snapshot s; locked([&] { s = az::snapshot(a); a.wavPct = 0; }); wavJob.start(s, n); }
+            break;
         default: break;
     }
     const std::vector<std::string> list = listSongs();
@@ -196,6 +232,11 @@ int main() {
         } else usleep(15000);
         locked([&] { a.pump(); });       // keys pressed by MIDI pads
         if (a.fileReq != az::AcidZero::F_NONE) fileWork(a, locked);
+        if (wavJob.busy()) {
+            const bool done = wavJob.done; if (done) wavJob.th.join();
+            locked([&] { a.wavPct = done ? -1 : (int)wavJob.pct;
+                if (done && a.fileView) snprintf(a.msg, sizeof a.msg, "%s", wavJob.ok ? (upper(wavJob.name.empty() ? "untitled" : wavJob.name) + ".WAV IS IN MUSIC/ACIDZERO").c_str() : "COULD NOT WRITE THE WAV FILE"); });
+        }
         if (a.dirty) { a.dirty = false; saveSettings(a); }
         long long t = nowMs();
         if (t - jackT >= 500) { jackT = t; const bool j = plugged(); if (j != a.jack) locked([&] { a.jack = j; }); }

@@ -23,6 +23,7 @@ M5Stack Cardputer Zero (320x170 LCD, Linux arm64). Many thanks to Leo Kuroshita 
 - **Swing**: 50 to 75 %, saved with each song
 - **Song mode**: a list of up to 32 patterns
 - **Files**: save and load songs by name; the current work is also saved by itself
+- **Export**: the song as a standard MIDI file, for GarageBand, Logic and the like, or as a WAV file
 - **MIDI pads and knobs**: give any pad or knob one of 141 functions; an Akai MPD218 works as soon as it is plugged in
 - **Headphone sound**: chosen automatically when headphones are plugged in (deeper kick, stereo)
 - **Keys**: notes laid out like a piano, tempo and octave without the sym layer, long holds on the knob keys, system volume on fn+S / fn+D
@@ -88,7 +89,23 @@ Built for and tried on a Cardputer Zero Lite with Debian 13 (trixie).
 | `S` | files |
 | `R` | back |
 
-Files are kept in `~/.config/acidzero/songs`.
+### Files
+
+| Keys | Does |
+| --- | --- |
+| `F` / `X`, `Enter` | choose, load |
+| `S`, `A` | save, save under another name |
+| `N`, `U` | new song, undo a load or new |
+| `M` | export as MIDI |
+| `W` | export as WAV |
+| `Backspace` | delete |
+| `R` | back |
+
+Songs are kept in `~/.config/acidzero/songs`, in a text format of this fork's own (`.acid`).
+Exports go to `~/Music/AcidZero`, named after the song; an older export of the same name is replaced. In SONG mode that is the whole song, in LIVE mode four times the current pattern. What is muted is left out.
+
+- **MIDI**: one track each for the bass, the drums and the two leads, with tempo, swing, accents, harmony and chords as notes. The sounds themselves are not in a MIDI file.
+- **WAV**: what AcidZero plays, 16-bit stereo, the headphone mix. It is made in the background, in about a fifth of the song's length on the device.
 
 ## Akai MPD218
 

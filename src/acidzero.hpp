@@ -211,7 +211,8 @@ public:
     void select(int p) { edit_ = play = p; pat = bank[p]; }
 
     // ---- files: this screen only asks (fileReq, fileArg); the backend does the reading and writing, then calls fileDone.
-    enum FileOp { F_NONE, F_LIST, F_SAVE, F_LOAD, F_DELETE, F_NEW, F_UNDO };
+    enum FileOp { F_NONE, F_LIST, F_SAVE, F_LOAD, F_DELETE, F_NEW, F_UNDO, F_MIDI, F_WAV };
+    int wavPct = -1;       // how far the WAV file being made has got, -1 = none is
     enum FileMode { FM_LIST, FM_NAME, FM_OVERWRITE, FM_DELETE };
     bool fileView = false; int fileMode = FM_LIST, fileSel = 0; FileOp fileReq = F_NONE;
     std::string fileArg, typed, projName;
@@ -681,6 +682,8 @@ private:
             case 'a': typed = ""; fileMode = FM_NAME; break;
             case 'n': ask(F_NEW, ""); break;
             case 'u': ask(F_UNDO, ""); break;
+            case 'm': ask(F_MIDI, projName); break;      // export
+            case 'w': if (wavPct < 0) ask(F_WAV, projName); break;
             case 8: if (!cur.empty()) fileMode = FM_DELETE; break;
         }
         return true;
@@ -1036,9 +1039,10 @@ inline void AcidZero::renderFiles(const Canvas& c) const {
             c.text(30, 64, b, 0xFFFFFF); c.text(30, 84, "Y:YES   ANY OTHER KEY:NO", GREY);
         }
     }
-    if (msg[0]) c.text(0, 140, msg, YEL);
+    if (wavPct >= 0) { snprintf(b, sizeof b, "MAKING THE WAV  %d%%", wavPct); c.text(0, 140, b, YEL); c.rect(176, 141, 140, 6, 0x36383B); c.rect(176, 141, wavPct * 140 / 100, 6, YEL); }
+    else if (msg[0]) c.text(0, 140, msg, YEL);
     c.text(0, 150, "ENTER:LOAD S:SAVE A:SAVE AS N:NEW F X", GREY);
-    c.text(0, 161, "BKSP:DELETE U:UNDO LOAD/NEW  R:BACK", GREY);
+    c.text(0, 161, "BKSP:DEL U:UNDO M:MIDI W:WAV R:BACK", GREY);
 }
 
 // Drum screen: 8 drums x 16 steps, the steps on two rows of letter keys.
