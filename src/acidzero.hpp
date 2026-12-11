@@ -6,6 +6,7 @@
 #include "rosic_Open303.h"
 #include "drums.hpp"
 #include "lead.hpp"
+#include "assign.hpp"
 #include "../third_party/font8x8/font8x8_basic.h"
 #include <cmath>
 #include <cstdint>
@@ -15,6 +16,7 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <chrono>
 
 namespace az {
 
@@ -51,6 +53,7 @@ public:
         for (Track& t : trk) for (auto& p : t.step) for (Step& s : p) s = noStep();
         trk[1].wave = 6; trk[1].chord = 1; trk[1].knob[3] = 0.25f; trk[1].knob[4] = 0.50f;
         syn[0].emplace_back(SR); syn[0].emplace_back(SR, false); for (int v = 0; v < 3; v++) syn[1].emplace_back(SR, v == 0);      // the first voice carries the echo
+        memset(ccLast, NOCC, sizeof ccLast); defaultBinds();
     }
 
     // ---- audio ----
@@ -60,6 +63,7 @@ public:
     }
     void processStereo(int16_t* out, int frames) {
         const bool hp = phones(); drumKit.phones = hp;
+        if (scrollDir && (scrollTick += frames) >= SR / 14) { scrollTick = 0; moveSel(scrollDir); }
         double leadGain[NTRK];
         for (int t = 0; t < NTRK; t++) {
             const Track& k = trk[t];
@@ -96,14 +100,14 @@ public:
 
     // ---- input: c is lowercase ascii, ' ' or punctuation; repeat = key auto-repeat ----
     void key(char c, bool repeat) {
-        if (settings) { settingsKey(c); return; }
+        if (settings) { if (!repeat) settingsKey(c); return; }
         if (fileView) { if (fileKey(c, repeat)) return; }
         else if (patView) { if (patKey(c, repeat)) return; }
         else if (c == (drumView ? 'p' : 'r')) { if (!repeat) { patView = pickEdit = true; msg[0] = 0; } return; }
         else if (c == '\t') { if (!repeat) { const int v = ((drumView ? 1 : leadView ? 2 + leadNo : 0) + 1) % 4; drumView = v == 1; leadView = v >= 2; leadNo = v == 3; msg[0] = 0; } return; }      // 303 > drums > lead 1 > lead 2
         else if (drumView) { if (drumKey(c, repeat)) return; }
         else if (leadView && leadKey(c, repeat)) return;
-        else if (c == 'i') { if (!repeat) { settings = true; sel = 0; learning = -1; } return; }
+        else if (c == 'i') { if (!repeat) { settings = true; sel = 0; } return; }
         static const char* noteKeys = "awsedftgyhujkolp";     // local change: piano layout, A = C, W = C#, S = D ... P = D#
         static const char pairs[] = "1234567890";
         // Parameter keys: a press steps once, holding then ramps (see holdStep). Auto-repeat events only keep the hold alive.
@@ -146,6 +150,7 @@ public:
 
     void keyUp(char c) {
         static const char pairs[] = "1234567890";
+        scrollDir = 0;
         int hk = -1; float hd = 0;
         for (int p = 0; p < 5; p++)
             if (c == pairs[p * 2] || c == pairs[p * 2 + 1]) { hk = p; hd = (c == pairs[p * 2]) ? -1.f : 1.f; }
@@ -280,31 +285,115 @@ public:
     }
 
     // ---- settings (P) and MIDI input ----
-    struct MidiCfg { bool on = true, notes = true; int channel = 0; /* 0 = omni */ int cc[6] = {74, 71, 12, 75, 76, 14}; } midi;  // cutoff reso envmod decay accent tempo
+    struct MidiCfg { bool on = true, notes = true; int channel = 0; /* 0 = omni */ } midi;
     int volumeDb = -6;
     bool settings = false, dirty = false;      // dirty: something changed that the backend should save
-    int sel = 0, learning = -1;                // learning: the CC row waiting for a controller to move
+    int sel = 0;
     char lastMidi[40] = "-";
-    static constexpr int kSettingRows = 12;
+    static constexpr int kSettingRows = 6;
     int output = 0; bool jack = false;         // local change: output 0 = auto, 1 = speaker, 2 = headphones; jack = something is plugged in
     bool phones() const { return output == 2 || (output == 0 && jack); }
 
     void setVolumeDb(int db) { volumeDb = clampi(db, -30, 0); synth.setVolume(volumeDb); }
     void midiCC(int ch, int cc, int val) {
         snprintf(lastMidi, sizeof lastMidi, "CC%d=%d ch%d", cc, val, ch + 1);
-        if (!midi.on || (midi.channel && ch + 1 != midi.channel)) return;
-        if (learning >= 0) { midi.cc[learning] = cc; learning = -1; dirty = true; return; }
-        for (int i = 0; i < 6; i++) if (cc == midi.cc[i]) {
-            if (i < 5) { knob[i] = val / 127.f; applyParams(); }
-            else { bpm = clampi(60 + (int)std::lround(val / 127.0 * 140.0), 60, 200); bpmF = bpm; }
-        }
+        if (ch < 0 || ch > 15 || cc < 0 || cc > 127) return;
+        val = clampi(val, 0, 127);
+        const int before = ccLast[mpd][ch][cc]; ccLast[mpd][ch][cc] = (uint8_t)val;
+        if (!midi.on) return;
+        if (assignView) { touch(false, ch, cc, val); return; }
+        const Bind* b = bindFor(false, ch, cc); if (!b) return;
+        const Fn& f = functions()[b->fn];
+        if (f.kind == FK_PARAM) setParam(f.arg, val / 127.f);
+        else if (f.kind == FK_SCREENKNOB) { if (before != NOCC) nudge(screenParam(f.arg), before, val); }
+        else if ((val >= 64) != (before != NOCC && before >= 64)) trigger(f, val >= 64, val);       // a button that sends a controller
     }
     void midiNote(int ch, int note, int vel) {
         snprintf(lastMidi, sizeof lastMidi, "%s %d v%d ch%d", vel ? "NOTE" : "OFF", note, vel, ch + 1);
-        if (!midi.on || !midi.notes || (midi.channel && ch + 1 != midi.channel)) return;
+        if (!midi.on) return;
+        if (assignView && vel > 0) { touch(true, ch, note, vel); return; }
+        note = padBank(ch, note, vel > 0);
+        if (const Bind* b = bindFor(true, ch, note)) { trigger(functions()[b->fn], vel > 0, vel); return; }
+        if (!midi.notes || (midi.channel && ch + 1 != midi.channel)) return;
+        playNote(note, vel);
+    }
+    // On the pattern screen the MPD218's banks A and C change places: A picks patterns, C plays. A pad is let go as what it was pressed as.
+    uint8_t padSwapped[128] = {};
+    int padBank(int ch, int note, bool on) {
+        if (!mpd || ch != 9 || !((note >= 36 && note < 52) || (note >= 68 && note < 84))) return note;
+        if (on) padSwapped[note] = patView && !fileView && !settings;
+        return padSwapped[note] ? (note < 52 ? note + 32 : note - 32) : note;
+    }
+    void playNote(int note, int vel) {
         if (leadView) { Track& t = trk[leadNo]; if (vel > 0) { leadOn(leadNo, clampi(note, 24, 108), t.chord, vel > 100); t.offIn = 0; t.gate = false; t.note = note; } else if (note == t.note) leadOff(leadNo); return; }
         if (vel > 0) { if (!playing) preview(clampi(note, 24, 96), vel > 100); }
         else if (!playing && held == note) { synth.noteOn(held, 0, 0); held = -1; previewLeft = 0; }
+    }
+
+    // ---- assignments: which function each MIDI pad or knob works ----
+    static constexpr uint8_t NOCC = 255;
+    std::vector<Bind> binds[2], bindsBefore[2]; // [1] = for the MPD218 only, [0] = for everything else; bindsBefore: what U on the assign screen goes back to
+    bool mpd = false, mpdHere = false;          // set by the backend: the message being handed over comes from an MPD218; one is plugged in
+    bool touchMpd = false; int mapsVer = 0;     // the control last touched is on an MPD218; version of the settings file being read
+    bool shownSet() const { return touched ? touchMpd : mpdHere; }
+    bool assignView = false, touched = false, touchNote = false;      // the control last touched on the assign screen
+    int touchCh = 0, touchNum = 0, touchVal = 0, fnSel = 0;
+    char assignMsg[40] = "";
+    bool listed(int f) const { return !(touched && touchNote && functions()[f].group == G_KNOB); }       // a pad cannot be a knob
+    std::vector<std::pair<char, bool>> midiKeys;       // keys pressed (true) or let go by MIDI: the backend calls pump() from its key thread
+    void pump() { std::vector<std::pair<char, bool>> k; k.swap(midiKeys); for (auto& e : k) if (e.second) key(e.first, false); else keyUp(e.first); }
+
+    const Bind* bindFor(bool note, int ch, int num, int m = -1) const {      // m: which set, -1 = the one for the device now talking
+             // an assignment to this very channel comes before one to any channel
+        const Bind* any = nullptr;
+        for (const Bind& b : binds[m < 0 ? mpd : m]) if (b.note == note && b.num == num) { if (b.ch == ch) return &b; if (b.ch < 0) any = &b; }
+        return any && (!midi.channel || ch + 1 == midi.channel) ? any : nullptr;
+    }
+    void unbind(bool note, int ch, int num, int m = -1) { auto& set = binds[m < 0 ? mpd : m]; set.erase(std::remove_if(set.begin(), set.end(), [&](const Bind& b) { return b.note == note && b.num == num && (b.ch < 0 || ch < 0 || b.ch == ch); }), set.end()); }
+    void bind(bool note, int ch, int num, int fn, int m = -1) { if (fn < 0 || (note && functions()[fn].group == G_KNOB)) return; unbind(note, ch, num, m); binds[m < 0 ? mpd : m].push_back({note, ch, num, fn}); }
+    void defaultBinds() {
+        static const char* id[6] = {"cutoff", "reso", "envmod", "decay", "accent", "tempo"}; static const int cc[6] = {74, 71, 12, 75, 76, 14};
+        binds[0].clear(); for (int i = 0; i < 6; i++) bind(false, -1, cc[i], functionById(id[i]), 0);
+        mpd218();
+    }
+    void mpd218() {      // only the MPD218 gets these
+        binds[1].clear();
+             // Akai MPD218 as it leaves the factory: pads = notes 36-83 on channel 10 in three banks
+        static const char* a[16] = {"pata", "patb", "patc", "patd", "pate", "patf", "patg", "path", "play", "tap", "mixer", "key-tab", "mute1", "mute2", "mute3", "mute4"};
+        for (int i = 0; i < 16; i++) {
+            bind(true, 9, 36 + i, functionById("spad" + std::to_string(i + 1)), 1);
+            bind(true, 9, 68 + i, functionById(a[i]), 1);
+            bind(true, 9, 52 + i, functionById("step" + std::to_string((3 - i / 4) * 4 + i % 4 + 1)), 1);       // step 1 = top left
+        }
+        static const int cc[6] = {3, 9, 12, 13, 14, 15};
+        static const char* k[6] = {"basslevel", "drumlevel", "lead1level", "lead2level", "swing", "tempo"};
+        for (int i = 0; i < 6; i++) { bind(false, -1, cc[i], functionById("sknob" + std::to_string(i + 1)), 1); bind(false, -1, 16 + i, functionById(k[i]), 1); }
+    }
+    std::string saveBinds() const {
+        std::string s = "maps=3\n";
+        for (int m = 0; m < 2; m++) for (const Bind& b : binds[m]) s += std::string(m ? "mpd=" : "map=") + (b.note ? "note " : "cc ") + std::to_string(b.ch + 1) + " " + std::to_string(b.num) + " " + functions()[b.fn].id + "\n";
+        return s;
+    }
+    bool loadBind(const char* l) {      // a line of the settings file; channel 0 = any
+        char kind[8], id[24]; int ch, num;
+        if (!strncmp(l, "maps=", 5)) {      // 1 (local18) and 2 (local19): one list for every device, so it was the MPD218's
+            mapsVer = l[5] - '0';
+            if (mapsVer >= 2) binds[1].clear();
+            if (mapsVer >= 3) binds[0].clear();
+            return true;
+        }
+        const bool forMpd = !strncmp(l, "mpd=", 4) || mapsVer < 3;
+        if ((!strncmp(l, "map=", 4) || !strncmp(l, "mpd=", 4)) && sscanf(l + 4, "%7s %d %d %23s", kind, &ch, &num, id) == 4) {
+            if (mapsVer < 2 && !ch && ((num == 12 && !strcmp(id, "envmod")) || (num == 14 && !strcmp(id, "tempo")))) return true;      // the old defaults for two of the MPD218's knobs
+            if (ch >= 0 && ch <= 16 && num >= 0 && num <= 127) bind(!strcmp(kind, "note"), ch - 1, num, functionById(id), forMpd); return true; }
+        if (sscanf(l, "cc%d=%d", &ch, &num) == 2) {      // up to 0.2.0+local17: six knobs and nothing else
+            static const char* old[6] = {"cutoff", "reso", "envmod", "decay", "accent", "tempo"};
+            if (ch < 0 || ch > 5 || num < 0 || num > 127) return true;
+            static const int was[6] = {74, 71, 12, 75, 76, 14}; if (num == was[ch]) return true;      // never changed: today's defaults
+            const int f = functionById(old[ch]); auto& set = binds[0]; set.erase(std::remove_if(set.begin(), set.end(), [&](const Bind& b) { return b.fn == f; }), set.end());
+            bind(false, -1, num, f, 0); return true;
+        }
+        return false;
     }
     void midiStartStop(bool start) { snprintf(lastMidi, sizeof lastMidi, start ? "START" : "STOP"); if (midi.on && start != playing) togglePlay(); }
 
@@ -327,6 +416,136 @@ private:
     float harmWide = 0;
     float chordGain[NTRK] = {1, 1}, chordTo[NTRK] = {1, 1};
     static constexpr int MIX = -2;
+    uint8_t ccLast[2][16][128];        // the last value of every controller (the MPD218 apart)
+    int scrollDir = 0, scrollTick = 0; // assign screen: F or X held down
+    int shadowP = -1; float shadowV = 0;
+    double tapLast = 0, tapGap = 0;
+
+    // ---- what the assigned pads and knobs do ----
+    static int whole(int p, float v) { return (int)std::lround(p == P_DRUMLEVEL ? v * 100 : p == P_TEMPO ? 60 + v * 140 : 50 + v * 25); }
+    float getParam(int p) const {
+        switch (p) { case P_BASSLEVEL: return bassLevel; case P_DRUMLEVEL: return drumLevel / 100.f; case P_TEMPO: return (bpm - 60) / 140.f; case P_SWING: return (swing - 50) / 25.f; }
+        return p < P_BASSLEVEL ? knob[p] : trk[(p - P_LEAD1) / 5].knob[(p - P_LEAD1) % 5];
+    }
+    void setParam(int p, float v) {
+        v = clamp01(v);
+        switch (p) {
+            case P_BASSLEVEL: bassLevel = v; return;
+            case P_DRUMLEVEL: drumLevel = whole(p, v); drumF = v; return;
+            case P_TEMPO: bpm = whole(p, v); bpmF = bpm; return;
+            case P_SWING: swing = whole(p, v); swingF = v; return;
+        }
+        if (p < P_BASSLEVEL) { knob[p] = v; applyParams(); } else trk[(p - P_LEAD1) / 5].knob[(p - P_LEAD1) % 5] = v;
+    }
+    int screenParam(int k) const {      // the parameter that knob k (0-5) of the screen stands for
+        if (k == 5) return P_TEMPO;
+        if (patView && mixView) { static const int m[5] = {P_BASSLEVEL, P_DRUMLEVEL, P_LEAD1 + 4, P_LEAD2 + 4, P_SWING}; return m[k]; }
+        return leadView && !patView ? (leadNo ? P_LEAD2 : P_LEAD1) + k : k;
+    }
+    // A knob that changes jobs with the screen must not make the sound jump: move by the same share of the way left.
+    void nudge(int p, int from, int to) {
+        if (from == to) return;
+        float v = getParam(p);
+        if (p >= P_DRUMLEVEL && p <= P_SWING && shadowP == p && whole(p, shadowV) == whole(p, v)) v = shadowV;      // these are kept as whole numbers: small moves add up here
+        v = to > from ? v + (1 - v) * (to - from) / (127 - from) : v - v * (from - to) / from;
+        shadowP = p; shadowV = v; setParam(p, v);
+    }
+    // Pad i (0-15) does what suits the screen: the note keys from the left, or the drums (twice over); on the pattern screen, as on the screen before it. It never changes the steps.
+    struct PadNote { int trk = -2, note = 0; } padNote[16];      // what each pad is holding: trk -1 = the 303, -2 = nothing
+    void screenPad(int i, bool on, int vel) {
+        PadNote& h = padNote[i];
+        if (h.trk >= 0) { if (trk[h.trk].note == h.note) leadOff(h.trk); }
+        else if (h.trk == -1 && !playing && held == h.note) { synth.noteOn(held, 0, 0); held = -1; previewLeft = 0; }
+        h.trk = -2;
+        if (!on || fileView) return;
+        if (drumView) { trigger(Fn{"", "", 0, FK_DRUM, i % 8}, true, vel); return; }
+        h.trk = leadView ? leadNo : -1;
+        h.note = leadView ? clampi(60 + 12 * trk[leadNo].oct + i, 24, 108) : clampi(36 + 12 * octave + i, 24, 96);
+        playNote(h.note, vel);
+    }
+    void trigger(const Fn& f, bool on, int vel) {
+        if (f.kind == FK_KEY) { if (midiKeys.size() < 64) midiKeys.push_back({(char)f.arg, on}); return; }
+        if (f.kind == FK_SCREENPAD) { screenPad(f.arg, on, vel); return; }
+        if (!on) return;
+        const bool busy = settings || fileView;       // don't pull a menu away
+        switch (f.kind) {
+            case FK_DRUM: drumKit.hit(f.arg, 0.35f + 0.65f * vel / 127.f); if (drumView && !patView) drumSel = f.arg; break;
+            case FK_PLAY: togglePlay(); break;
+            case FK_TAP: {
+                const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(), gap = now - tapLast;
+                if (gap < 0.2) break;                                                   // one hit counted twice
+                tapLast = now;
+                if (gap > 1.5) { tapGap = 0; break; }                                   // the first tap
+                tapGap = tapGap > 0 && std::fabs(gap / tapGap - 1) < 0.3 ? tapGap * 0.6 + gap * 0.4 : gap;
+                bpm = clampi((int)std::lround(60 / tapGap), 60, 200); bpmF = bpm; break; }
+            case FK_BPM: bpm = clampi(bpm + f.arg, 60, 200); bpmF = bpm; break;
+            case FK_SOUND: if (!f.arg) { square = !square; applyParams(); } else { Track& t = trk[f.arg - 1]; t.wave = (t.wave + 1) % NLEAD; } break;
+            case FK_PATTERN:
+                if (songMode) { edit_ = f.arg; pat = bank[edit_]; pickEdit = true; if (!playing) play = edit_; }       // a song chooses what plays: this one is to edit
+                else if (!playing) select(f.arg);
+                else queue = f.arg == play ? -1 : f.arg;
+                break;
+            case FK_MUTE:
+                if (f.arg == 0) bassMute = !bassMute;
+                else if (f.arg == 1) drumMute = !drumMute;
+                else { Track& t = trk[f.arg - 2]; t.mute = !t.mute; if (t.mute) leadOff(f.arg - 2); }
+                break;
+            case FK_DRUMMUTE: rowMute[f.arg] = !rowMute[f.arg]; break;
+            case FK_SCREEN: {
+                if (busy) break;
+                msg[0] = 0;
+                if (f.arg == 5) { mixView = !patView || !mixView; patView = pickEdit = true; break; }      // the levels on the pattern screen, on or off
+                if (f.arg == 4) { patView = !patView; pickEdit = true; break; }      // again = back
+                const int v = f.arg >= 0 ? f.arg : ((drumView ? 1 : leadView ? 2 + leadNo : 0) + (patView ? 0 : 1)) % 4;      // from the pattern screen, NEXT goes back to the one before
+                patView = false; drumView = v == 1; leadView = v >= 2; leadNo = v == 3; break; }
+            case FK_STEP:
+                if (busy || patView) break;
+                if (!drumView) { cursor = f.arg; break; }
+                memcpy(drumUndo, drums[edit_], sizeof drumUndo); undoPat = edit_;
+                { uint8_t& s = drums[edit_][drumSel][f.arg]; s = s ? 0 : vel > 100 ? 2 : 1; if (s && !playing) drumKit.hit(drumSel, s == 2 ? 1.0f : 0.7f); }
+                break;
+        }
+    }
+
+    // ---- assign screen ----
+    void touch(bool note, int ch, int num, int val) {
+        const bool same = touched && touchNote == note && touchCh == ch && touchNum == num && touchMpd == mpd;
+        touched = true; touchNote = note; touchCh = ch; touchNum = num; touchVal = val; touchMpd = mpd;
+        if (same) return;
+        assignMsg[0] = 0;
+        if (const Bind* b = bindFor(note, ch, num)) fnSel = b->fn;
+        else if (!listed(fnSel)) { fnSel = 0; while (!listed(fnSel)) fnSel++; }
+    }
+    void moveSel(int d) { const int n = (int)functions().size(), f = fnSel + d; if (f >= 0 && f < n && listed(f)) fnSel = f; }
+    void moveGroup(int d) {
+        const auto& f = functions(); int i = fnSel; const int n = (int)f.size(), g = f[i].group;
+        if (d > 0) { while (i < n && f[i].group == g) i++; if (i == n) i = 0; while (!listed(i)) i++; }
+        else {
+            while (i > 0 && f[i - 1].group == g) i--;
+            i = i > 0 && listed(i - 1) ? i - 1 : n - 1;
+            const int to = f[i].group; while (i > 0 && f[i - 1].group == to) i--;
+        }
+        fnSel = i;
+    }
+    void assignKey(char c) {
+        auto keep = [&] { for (int m = 0; m < 2; m++) bindsBefore[m] = binds[m]; dirty = true; };
+        switch (c) {
+            case 'f': case 'x': scrollDir = c == 'x' ? 1 : -1; scrollTick = -SR / 3; moveSel(scrollDir); break;
+            case 'c': case 'z': moveGroup(c == 'c' ? 1 : -1); break;
+            case '\n':
+                if (!touched) { snprintf(assignMsg, sizeof assignMsg, "FIRST HIT A PAD OR TURN A KNOB"); break; }
+                if (!listed(fnSel)) break;
+                keep(); bind(touchNote, touchCh, touchNum, fnSel, touchMpd); snprintf(assignMsg, sizeof assignMsg, "OK: %s", functions()[fnSel].name.c_str()); break;
+            case 8:
+                if (!touched) { snprintf(assignMsg, sizeof assignMsg, "FIRST HIT A PAD OR TURN A KNOB"); break; }
+                keep(); unbind(touchNote, touchCh, touchNum, touchMpd); snprintf(assignMsg, sizeof assignMsg, "CLEARED  (U: UNDO)"); break;
+            case 'm': keep(); mpd218(); snprintf(assignMsg, sizeof assignMsg, "MPD218 READY  (U: UNDO)"); break;
+            case 'u':
+                if (bindsBefore[0].empty() && bindsBefore[1].empty()) { snprintf(assignMsg, sizeof assignMsg, "NOTHING TO UNDO"); break; }
+                for (int m = 0; m < 2; m++) binds[m].swap(bindsBefore[m]); dirty = true; snprintf(assignMsg, sizeof assignMsg, "UNDO"); break;
+            case 'i': case 'p': case '\t': case 27: assignView = false; scrollDir = 0; break;
+        }
+    }
     int holdTrk = -1; float drumF = 0.8f, swingF = 0;      // whose knob is being held: -1 = the 303's, MIX = the mixer's
     void turn(int k, float by) {
         if (holdTrk == MIX) {
@@ -538,25 +757,21 @@ private:
     }
 
     void settingsKey(char c) {
+        if (assignView) { assignKey(c); return; }
         const int step = (c == 'c' || c == '=') ? 1 : (c == 'z' || c == '-') ? -1 : 0;
         if (c == 'f') sel = clampi(sel - 1, 0, kSettingRows - 1);
         else if (c == 'x') sel = clampi(sel + 1, 0, kSettingRows - 1);
-        else if (c == 'p' || c == 'i' || c == '\t' || c == 27) { settings = false; learning = -1; dirty = true; }
-        else if (step) { learning = -1; adjust(step); }
-        else if (c == '\n') {
-            if (sel >= 3 && sel <= 8) learning = learning == sel - 3 ? -1 : sel - 3;      // learn: move a knob on the controller
-            else if (sel == 10) { static const int d[6] = {74, 71, 12, 75, 76, 14}; for (int i = 0; i < 6; i++) midi.cc[i] = d[i]; dirty = true; }
-            else adjust(1);
-        }
+        else if (c == 'p' || c == 'i' || c == '\t' || c == 27) { settings = false; dirty = true; }
+        else if (step) adjust(step);
+        else if (c == '\n') { if (sel == 3) { assignView = true; touched = false; assignMsg[0] = 0; fnSel = 0; } else adjust(1); }
     }
     void adjust(int d) {
         switch (sel) {
             case 0: midi.on = !midi.on; break;
             case 1: midi.channel = (midi.channel + d + 17) % 17; break;
             case 2: midi.notes = !midi.notes; break;
-            case 9: setVolumeDb(volumeDb + d); break;
-            case 11: output = (output + d + 3) % 3; break;
-            default: if (sel >= 3 && sel <= 8) midi.cc[sel - 3] = clampi(midi.cc[sel - 3] + d, 0, 127); break;
+            case 4: setVolumeDb(volumeDb + d); break;
+            case 5: output = (output + d + 3) % 3; break;
         }
         dirty = true;
     }
@@ -630,6 +845,7 @@ private:
         void textc(int cx, int y, const char* s, uint32_t c) const { text(cx - (int)strlen(s) * 4, y, s, c); }
     };
     void renderSettings(const Canvas& c) const;
+    void renderAssign(const Canvas& c) const;
     void renderPatterns(const Canvas& c) const;
     void renderDrums(const Canvas& c) const;
     void renderFiles(const Canvas& c) const;
@@ -731,29 +947,63 @@ inline void AcidZero::render(uint32_t* px) const {
 
 inline void AcidZero::renderSettings(const Canvas& c) const {
     c.rect(0, 0, W, H, 0x1E1F21);
+    if (assignView) { renderAssign(c); return; }
     c.rect(0, 0, W, 11, 0x2A2B2D); c.text(4, 2, "SETTINGS", 0xE0551A);
-    static const char* name[kSettingRows] = {"MIDI IN", "CHANNEL", "NOTES", "CC CUTOFF", "CC RESO", "CC ENVMOD", "CC DECAY", "CC ACCENT", "CC TEMPO", "VOLUME", "RESET CCs", "OUTPUT"};
+    static const char* name[kSettingRows] = {"MIDI IN", "CHANNEL", "NOTES", "PADS/KNOBS", "VOLUME", "OUTPUT"};
     for (int i = 0; i < kSettingRows; i++) {
-        const int y = 14 + i * 10; const bool on = i == sel;
-        if (on) c.rect(0, y - 1, W, 10, 0x3A3C40);
+        const int y = 20 + i * 14; const bool on = i == sel;
+        if (on) c.rect(0, y - 3, W, 14, 0x3A3C40);
         c.text(8, y, name[i], on ? 0xFFFFFF : 0xB0B3B6);
         char v[32] = "";
         switch (i) {
             case 0: snprintf(v, sizeof v, "%s", midi.on ? "ON" : "OFF"); break;
             case 1: if (midi.channel) snprintf(v, sizeof v, "%d", midi.channel); else snprintf(v, sizeof v, "OMNI"); break;
             case 2: snprintf(v, sizeof v, "%s", midi.notes ? "ON" : "OFF"); break;
-            case 9: snprintf(v, sizeof v, "%d dB", volumeDb); break;
-            case 10: snprintf(v, sizeof v, "(Enter)"); break;
-            case 11: snprintf(v, sizeof v, output == 0 ? (jack ? "AUTO (HEADPHONES)" : "AUTO (SPEAKER)") : output == 1 ? "SPEAKER" : "HEADPHONES"); break;
-            default: if (learning == i - 3) snprintf(v, sizeof v, "move a knob..."); else snprintf(v, sizeof v, "CC %d", midi.cc[i - 3]);
+            case 3: snprintf(v, sizeof v, mpdHere ? "MPD218... (Enter)" : "ASSIGN... (Enter)"); break;
+            case 4: snprintf(v, sizeof v, "%d dB", volumeDb); break;
+            case 5: snprintf(v, sizeof v, output == 0 ? (jack ? "AUTO (HEADPHONES)" : "AUTO (SPEAKER)") : output == 1 ? "SPEAKER" : "HEADPHONES"); break;
         }
-        c.text(120, y, v, learning == i - 3 ? 0xFFB02E : 0xE0551A);
+        c.text(120, y, v, 0xE0551A);
     }
     c.rect(0, 137, W, 1, 0x3A3C40);
     char b[64]; snprintf(b, sizeof b, "last MIDI: %s", lastMidi);
     c.text(8, 141, b, 0xB0B3B6);
     c.text(8, 151, "F X:row   Z C:change   Enter:act", 0x8C8F92);
     c.text(8, 161, "Tab or Esc: close and save", 0x8C8F92);
+}
+
+// Assign screen: hit a pad or turn a knob, pick what it does, Enter.
+inline void AcidZero::renderAssign(const Canvas& c) const {
+    const uint32_t ORANGE = 0xE0551A, GREY = 0x8C8F92, YEL = 0xFFB02E;
+    const auto& f = functions(); char b[64];
+    c.rect(0, 0, W, 12, 0x2A2B2D); c.text(4, 2, "ASSIGN", ORANGE);
+    const Bind* now = touched ? bindFor(touchNote, touchCh, touchNum, touchMpd) : nullptr;
+    if (!touched) c.text(64, 2, "HIT A PAD OR TURN A KNOB", YEL);
+    else {
+        snprintf(b, sizeof b, "%s%s %d ch%d", touchMpd ? "MPD " : "", touchNote ? "PAD" : "KNOB", touchNum, touchCh + 1); c.text(64, 2, b, 0xFFFFFF);
+        c.rect(208, 4, 104, 5, 0x1E1F21); c.rect(208, 4, touchVal * 104 / 127, 5, YEL);
+        snprintf(b, sizeof b, "NOW: %s", now ? f[now->fn].name.c_str() : touchNote ? "NOT ASSIGNED (PLAYS NOTES)" : "NOT ASSIGNED"); c.text(4, 16, b, now ? YEL : GREY);
+    }
+    c.rect(0, 26, W, 1, 0x3A3C40);
+    std::vector<int> list; int at = 0;
+    for (int i = 0; i < (int)f.size(); i++) if (listed(i)) { if (i == fnSel) at = (int)list.size(); list.push_back(i); }
+    const int rows = 10, n = (int)list.size(), top = std::max(0, std::min(at - rows / 2, n - rows));
+    for (int r = top; r < n && r < top + rows; r++) {
+        const int i = list[r], y = 30 + (r - top) * 11; const bool on = i == fnSel;
+        if (on) c.rect(0, y - 2, W, 11, 0x4A2A1C);
+        if (r == top || f[list[r - 1]].group != f[i].group) c.text(4, y, kGroupName[f[i].group], ORANGE);
+        c.text(76, y, f[i].name.c_str(), on ? 0xFFFFFF : 0xB0B3B6);
+        if (now && now->fn == i) c.text(68, y, "*", YEL);
+        std::string who;
+        for (const Bind& k : binds[shownSet()]) if (k.fn == i) { if (!who.empty()) who += ' '; who += (k.note ? "PAD" : "CC") + std::to_string(k.num); }
+        if (who.size() > 13) who = who.substr(0, 12) + "+";
+        c.text(W - 4 - 8 * (int)who.size(), y, who.c_str(), YEL);
+    }
+    if (assignMsg[0]) c.text(4, 142, assignMsg, YEL);
+    else if (touched && touchMpd && touchNote && touchCh == 9 && touchNum >= 68 && touchNum < 84) { snprintf(b, sizeof b, "=BANK A PAD %d ON THE PATTERN SCREEN", touchNum - 67); c.text(4, 142, b, YEL); }
+    else if (touched && touchMpd && touchNote && touchCh == 9 && touchNum >= 36 && touchNum < 52) c.text(4, 142, "PATTERN SCREEN: ASSIGN IT ON BANK C", YEL);
+    c.text(0, 152, "F X:MOVE  Z C:GROUP  ENTER:ASSIGN", GREY);
+    c.text(0, 161, "BKSP:CLEAR M:MPD218 U:UNDO TAB:BACK", GREY);
 }
 
 // File screen: the saved songs.

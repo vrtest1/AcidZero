@@ -10,7 +10,7 @@ M5Stack Cardputer Zero (320x170 LCD, Linux arm64). Many thanks to Leo Kuroshita 
 | ![Bass](docs/fork-303.png) | ![Drums](docs/fork-drums.png) |
 | ![Lead 1](docs/fork-lead.png) | ![Lead 2, chords](docs/fork-lead2.png) |
 | ![Patterns](docs/fork-patterns.png) | ![Song](docs/fork-song.png) |
-| ![Files](docs/fork-files.png) | |
+| ![Files](docs/fork-files.png) | ![MIDI assignment](docs/fork-assign.png) |
 
 ## What this fork adds
 
@@ -23,6 +23,7 @@ M5Stack Cardputer Zero (320x170 LCD, Linux arm64). Many thanks to Leo Kuroshita 
 - **Swing**: 50 to 75 %, saved with each song
 - **Song mode**: a list of up to 32 patterns
 - **Files**: save and load songs by name; the current work is also saved by itself
+- **MIDI pads and knobs**: give any pad or knob one of 141 functions; an Akai MPD218 works as soon as it is plugged in
 - **Headphone sound**: chosen automatically when headphones are plugged in (deeper kick, stereo)
 - **Keys**: notes laid out like a piano, tempo and octave without the sym layer, long holds on the knob keys, system volume on fn+S / fn+D
 
@@ -88,6 +89,46 @@ Built for and tried on a Cardputer Zero Lite with Debian 13 (trixie).
 | `R` | back |
 
 Files are kept in `~/.config/acidzero/songs`.
+
+## Akai MPD218
+
+Plug it into the USB port. It is recognised by its name, and this layout works at once, for the MPD218 only; other MIDI devices keep the usual behaviour (notes, and six knobs by controller number).
+The MPD218 must send what it sends as it leaves the factory: pads = notes 36-83 on channel 10, knobs = CC 3, 9, 12, 13, 14, 15.
+
+**Knobs (bank A)**, from 1 to 6, are the knobs on the screen from the left. They never make the sound jump when you change screens.
+
+| Screen | 1 | 2 | 3 | 4 | 5 | 6 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Bass, drums, patterns | cutoff | reso | envmod | decay | accent | tempo |
+| Leads | tone | length | vibrato | echo | level | tempo |
+| Patterns, with the mixer | bass level | drum level | lead 1 level | lead 2 level | | tempo |
+
+**Pads** (1 = bottom left, 16 = top right)
+
+| Bank | Bass and leads | Drums | Patterns |
+| --- | --- | --- | --- |
+| A | the 16 note keys from the left (they follow the octave) | the 8 drums, twice | 1-8 patterns A-H, 9 play / stop, 10 tap tempo, 11 mixer, 12 LIVE / SONG, 13-16 mute bass, drums, lead 1, lead 2 |
+| B | move to step 1-16 (1 = top left) | set step 1-16 | - |
+| C | as bank A on the pattern screen | as bank A on the pattern screen | play the instrument you came from |
+
+Pads play sounds; they do not write into the pattern (bank B on the drum screen does). Bass notes from the pads are silent while the sequencer runs.
+
+### Assign pads and knobs yourself
+
+On the bass screen press `I`, choose PADS/KNOBS and press `Enter`. Then **hit a pad or turn a knob, choose what it does, and press `Enter`**.
+
+| Keys | Does |
+| --- | --- |
+| `F` / `X` | move in the list (hold to scroll) |
+| `Z` / `C` | previous / next group |
+| `Enter` | assign |
+| `Backspace` | clear this pad or knob |
+| `M` | put the MPD218 layout back |
+| `U` | undo |
+| `Tab` | back |
+
+Any MIDI device can be assigned this way. The list also holds the keys of the keyboard (KEYS).
+Banks A and C change places on the pattern screen, so to change bank A there, hit the pad on **bank C** here; the screen says which one it is.
 
 ## Build
 

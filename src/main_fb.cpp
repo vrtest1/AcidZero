@@ -56,14 +56,13 @@ static void loadSettings(az::AcidZero& a) {
     while (fgets(l, sizeof l, f)) { int v;
         if (sscanf(l, "midi_on=%d", &v) == 1) a.midi.on = v; else if (sscanf(l, "midi_notes=%d", &v) == 1) a.midi.notes = v; else if (sscanf(l, "midi_channel=%d", &v) == 1) a.midi.channel = std::max(0, std::min(16, v));
         else if (sscanf(l, "volume_db=%d", &v) == 1) a.setVolumeDb(v); else if (sscanf(l, "output=%d", &v) == 1) a.output = std::max(0, std::min(2, v));
-        else for (int i = 0; i < 6; i++) { char k[16]; snprintf(k, sizeof k, "cc%d=%%d", i); if (sscanf(l, k, &v) == 1) a.midi.cc[i] = std::max(0, std::min(127, v)); } }
+        else a.loadBind(l); }      // pad and knob assignments
     fclose(f);
 }
+static bool writeFile(const std::string& p, const std::string& s);
 static void saveSettings(const az::AcidZero& a) {
-    FILE* f = fopen(settingsPath().c_str(), "w"); if (!f) return;
-    fprintf(f, "midi_on=%d\nmidi_notes=%d\nmidi_channel=%d\nvolume_db=%d\noutput=%d\n", a.midi.on, a.midi.notes, a.midi.channel, a.volumeDb, a.output);
-    for (int i = 0; i < 6; i++) fprintf(f, "cc%d=%d\n", i, a.midi.cc[i]);
-    fclose(f);
+    char b[160]; snprintf(b, sizeof b, "midi_on=%d\nmidi_notes=%d\nmidi_channel=%d\nvolume_db=%d\noutput=%d\n", a.midi.on, a.midi.notes, a.midi.channel, a.volumeDb, a.output);
+    writeFile(settingsPath(), b + a.saveBinds());
 }
 
 // Local change: patterns, song and knobs, saved by themselves in ~/.config/acidzero/patterns.
@@ -161,9 +160,10 @@ int main() {
     az::MidiIn midiIn;       // the audio callback runs on another thread: take the audio lock around every call into the synth
     auto locked = [&](auto fn) { if (dev) SDL_LockAudioDevice(dev); fn(); if (dev) SDL_UnlockAudioDevice(dev); };
     const bool dbg = getenv("ACIDZERO_MIDI_DEBUG") != nullptr;     // test aid: log the MIDI events and the knob they moved
-    midiIn.onCC = [&](int ch, int cc, int val) { locked([&] { a.midiCC(ch, cc, val); }); if (dbg) fprintf(stderr, "CC ch%d cc%d=%d -> cutoff %.2f reso %.2f envmod %.2f decay %.2f accent %.2f bpm %d\n", ch + 1, cc, val, a.knob[0], a.knob[1], a.knob[2], a.knob[3], a.knob[4], a.bpm); };
-    midiIn.onNote = [&](int ch, int note, int vel) { locked([&] { a.midiNote(ch, note, vel); }); if (dbg) fprintf(stderr, "NOTE ch%d %d vel %d\n", ch + 1, note, vel); };
+    midiIn.onCC = [&](int ch, int cc, int val, bool mpd) { locked([&] { a.mpd = mpd; a.midiCC(ch, cc, val); }); if (dbg) fprintf(stderr, "CC ch%d cc%d=%d -> cutoff %.2f reso %.2f envmod %.2f decay %.2f accent %.2f bpm %d\n", ch + 1, cc, val, a.knob[0], a.knob[1], a.knob[2], a.knob[3], a.knob[4], a.bpm); };
+    midiIn.onNote = [&](int ch, int note, int vel, bool mpd) { locked([&] { a.mpd = mpd; a.midiNote(ch, note, vel); }); if (dbg) fprintf(stderr, "NOTE ch%d %d vel %d\n", ch + 1, note, vel); };
     midiIn.onStartStop = [&](bool st) { locked([&] { a.midiStartStop(st); }); };
+    midiIn.onMpd = [&](bool here) { locked([&] { a.mpdHere = here; }); };
     if (!midiIn.start()) fprintf(stderr, "midi: no ALSA sequencer (MIDI input off)\n");
     if (getenv("ACIDZERO_AUTOPLAY")) { if (dev) SDL_LockAudioDevice(dev); a.togglePlay(); if (dev) SDL_UnlockAudioDevice(dev); }     // test aid: start the sequencer
     const int jackFd = ::open("/dev/input/by-path/platform-sound-event", O_RDONLY | O_NONBLOCK);      // local change: headphone socket
@@ -194,6 +194,7 @@ int main() {
                 }
             }
         } else usleep(15000);
+        locked([&] { a.pump(); });       // keys pressed by MIDI pads
         if (a.fileReq != az::AcidZero::F_NONE) fileWork(a, locked);
         if (a.dirty) { a.dirty = false; saveSettings(a); }
         long long t = nowMs();

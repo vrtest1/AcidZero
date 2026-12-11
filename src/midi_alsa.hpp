@@ -5,14 +5,17 @@
 #pragma once
 #include <alsa/asoundlib.h>
 #include <atomic>
+#include <cstring>
 #include <functional>
 #include <thread>
 
 namespace az {
 class MidiIn {
 public:
-    std::function<void(int ch, int cc, int val)> onCC;
-    std::function<void(int ch, int note, int vel)> onNote;     // vel 0 = note off
+    // mpd: it came from an Akai MPD218
+    std::function<void(int ch, int cc, int val, bool mpd)> onCC;
+    std::function<void(int ch, int note, int vel, bool mpd)> onNote;     // vel 0 = note off
+    std::function<void(bool here)> onMpd;                        // an MPD218 was plugged in or taken out
     std::function<void(bool start)> onStartStop;
     bool start() {
         if (snd_seq_open(&seq_, "default", SND_SEQ_OPEN_INPUT, 0) < 0) return false;
@@ -27,12 +30,19 @@ public:
     ~MidiIn() { run_ = false; if (th_.joinable()) th_.join(); if (seq_) snd_seq_close(seq_); }
 private:
     snd_seq_t* seq_ = nullptr; int port_ = -1; std::atomic<bool> run_{false}; std::thread th_;
+    bool mpd_[256] = {};          // which ALSA clients are MPD218s
+    bool isMpd(int client) const { return client >= 0 && client < 256 && mpd_[client]; }
     void connectPort(int client, int port) {
         if (client == snd_seq_client_id(seq_) || client == SND_SEQ_CLIENT_SYSTEM || client == 14 /* Midi Through */) return;
         snd_seq_port_info_t* pi; snd_seq_port_info_alloca(&pi);
         if (snd_seq_get_any_port_info(seq_, client, port, pi) < 0) return;
         const unsigned want = SND_SEQ_PORT_CAP_READ | SND_SEQ_PORT_CAP_SUBS_READ;
         if ((snd_seq_port_info_get_capability(pi) & want) != want) return;
+        snd_seq_client_info_t* ci; snd_seq_client_info_alloca(&ci);
+        if (client >= 0 && client < 256) {
+            mpd_[client] = snd_seq_get_any_client_info(seq_, client, ci) >= 0 && strstr(snd_seq_client_info_get_name(ci), "MPD218");
+            if (mpd_[client] && onMpd) onMpd(true);
+        }
         snd_seq_connect_from(seq_, port_, client, port);
     }
     void connectAll() {
@@ -53,9 +63,12 @@ private:
             while (snd_seq_event_input(seq_, &ev) >= 0 && ev) {
                 switch (ev->type) {
                     case SND_SEQ_EVENT_PORT_START: connectPort(ev->data.addr.client, ev->data.addr.port); break;
-                    case SND_SEQ_EVENT_CONTROLLER: if (onCC) onCC(ev->data.control.channel, ev->data.control.param, ev->data.control.value); break;
-                    case SND_SEQ_EVENT_NOTEON: if (onNote) onNote(ev->data.note.channel, ev->data.note.note, ev->data.note.velocity); break;
-                    case SND_SEQ_EVENT_NOTEOFF: if (onNote) onNote(ev->data.note.channel, ev->data.note.note, 0); break;
+                    case SND_SEQ_EVENT_PORT_EXIT:       // its number may go to another device next
+                        if (isMpd(ev->data.addr.client)) { mpd_[ev->data.addr.client] = false; bool left = false; for (bool m : mpd_) left |= m; if (onMpd) onMpd(left); }
+                        break;
+                    case SND_SEQ_EVENT_CONTROLLER: if (onCC) onCC(ev->data.control.channel, ev->data.control.param, ev->data.control.value, isMpd(ev->source.client)); break;
+                    case SND_SEQ_EVENT_NOTEON: if (onNote) onNote(ev->data.note.channel, ev->data.note.note, ev->data.note.velocity, isMpd(ev->source.client)); break;
+                    case SND_SEQ_EVENT_NOTEOFF: if (onNote) onNote(ev->data.note.channel, ev->data.note.note, 0, isMpd(ev->source.client)); break;
                     case SND_SEQ_EVENT_START: if (onStartStop) onStartStop(true); break;
                     case SND_SEQ_EVENT_STOP: if (onStartStop) onStartStop(false); break;
                 }
